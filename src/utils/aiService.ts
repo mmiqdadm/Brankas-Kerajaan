@@ -20,21 +20,64 @@ function safeExtractJson(text: string): any {
 }
 
 // Get client-side Gemini API key if available
-function getClientApiKey(): string | null {
+export function getClientApiKey(): string | null {
   try {
+    if (typeof localStorage !== 'undefined') {
+      const storedKey = localStorage.getItem('gemini_api_key');
+      if (storedKey && storedKey.trim()) return storedKey.trim();
+    }
     const meta = import.meta as any;
     if (meta && meta.env) {
       const viteKey = meta.env.VITE_GEMINI_API_KEY || meta.env.GEMINI_API_KEY;
-      if (viteKey) return viteKey;
-    }
-    if (typeof localStorage !== 'undefined') {
-      const storedKey = localStorage.getItem('gemini_api_key');
-      if (storedKey) return storedKey;
+      if (viteKey && viteKey.trim()) return viteKey.trim();
     }
   } catch (_e) {
     // ignore
   }
   return null;
+}
+
+export function validateGeminiApiKey(key: string): { valid: boolean; message: string } {
+  const clean = key.trim();
+  if (!clean) {
+    return { valid: false, message: 'Kunci API kosong.' };
+  }
+  if (clean.length < 15) {
+    return { valid: false, message: 'Panjang API Key terlalu pendek.' };
+  }
+  return { valid: true, message: 'Format API Key terdeteksi.' };
+}
+
+/**
+ * Test connection to Gemini API
+ */
+export async function testGeminiConnection(customKey?: string): Promise<{ success: boolean; message: string }> {
+  const apiKey = customKey?.trim() || getClientApiKey();
+  if (!apiKey) {
+    return {
+      success: false,
+      message: 'Kunci API belum diisi. Masukkan API Key Gemini dari Google AI Studio.',
+    };
+  }
+
+  const validation = validateGeminiApiKey(apiKey);
+  if (!validation.valid) {
+    return { success: false, message: validation.message };
+  }
+
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const response = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: 'Balas dengan 1 kata: OK',
+    });
+    if (response.text) {
+      return { success: true, message: 'Koneksi ke Google Gemini AI Berhasil! 🎉' };
+    }
+    return { success: false, message: 'Tidak menerima respon dari Gemini.' };
+  } catch (err: any) {
+    return { success: false, message: `Gagal: ${err.message || 'Kunci API tidak valid atau kuota habis.'}` };
+  }
 }
 
 /**
@@ -46,7 +89,7 @@ export async function scanReceiptWithAI(
 ): Promise<any> {
   const cleanBase64 = imageBase64.replace(/^data:image\/[a-z0-9.+_-]+;base64,/, '');
 
-  // 1. Attempt Backend Express Route
+  // 1. Attempt Backend Express / Serverless Route
   try {
     const response = await fetch('/api/gemini/scan-receipt', {
       method: 'POST',
@@ -68,7 +111,6 @@ export async function scanReceiptWithAI(
       }
     }
   } catch (backendErr: any) {
-    // If it was an explicit business error from backend, rethrow it
     if (backendErr.message && !backendErr.message.includes('Unexpected token') && !backendErr.message.includes('JSON')) {
       console.warn('Backend returned error:', backendErr.message);
     }
@@ -77,6 +119,11 @@ export async function scanReceiptWithAI(
   // 2. Client-side Fallback using @google/genai directly in browser
   const clientKey = getClientApiKey();
   if (clientKey) {
+    const keyVal = validateGeminiApiKey(clientKey);
+    if (!keyVal.valid) {
+      throw new Error(`Kunci API tidak valid: ${keyVal.message}`);
+    }
+
     try {
       const ai = new GoogleGenAI({ apiKey: clientKey });
       const promptText = `Anda adalah asisten AI akuntansi rumah tangga Indonesia yang membaca foto struk / nota belanja fisik maupun digital.
@@ -127,12 +174,13 @@ Daftar Kategori: ${existingCategories.join(', ') || 'Belanja Dapur & Makan, Tagi
       return parsed;
     } catch (clientErr: any) {
       console.error('Client-side Gemini failed:', clientErr);
+      throw new Error(`Gagal memproses struk dengan Gemini API: ${clientErr.message || 'Periksa API Key Anda'}`);
     }
   }
 
   // 3. Informative Error Description
   throw new Error(
-    'Server backend AI tidak dapat dihubungi atau mengembalikan halaman non-JSON. Pastikan Anda menjalankan aplikasi menggunakan perintah "npm run dev" (bukan vite biasa) dan pastikan GEMINI_API_KEY sudah terisi di file .env.'
+    'Kunci API Gemini (berawalan "AIza...") belum dipasang. Buka menu Pengaturan -> Konfigurasi AI untuk memasukkan API Key Gemini Anda secara langsung.'
   );
 }
 
@@ -140,6 +188,7 @@ Daftar Kategori: ${existingCategories.join(', ') || 'Belanja Dapur & Makan, Tagi
  * AI Financial Analysis with fallback
  */
 export async function analyzeFinancialWithAI(financialData: any): Promise<any> {
+  // 1. Try Backend
   try {
     const response = await fetch('/api/gemini/analyze', {
       method: 'POST',
@@ -157,12 +206,36 @@ export async function analyzeFinancialWithAI(financialData: any): Promise<any> {
     }
   } catch (err: any) {
     if (err.message && !err.message.includes('Unexpected token')) {
-      throw err;
+      // continue to client fallback
+    }
+  }
+
+  // 2. Client Fallback
+  const clientKey = getClientApiKey();
+  if (clientKey) {
+    try {
+      const ai = new GoogleGenAI({ apiKey: clientKey });
+      const prompt = `Anda adalah Penasihat Keuangan Rumah Tangga Indonesia yang ramah, bijak, dan cerdas.
+Berikut adalah data keuangan rumah tangga pengguna:
+${JSON.stringify(financialData, null, 2)}
+Berikan evaluasi kesehatan finansial dalam format JSON dengan properti: healthScore (0-100), status (Sehat/Waspada/Kritis), summary, keyInsights (array string), actionableTips (array string), funFacts (array string), burnRateEvaluation.`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+        },
+      });
+
+      return safeExtractJson(response.text || '{}');
+    } catch (clientErr: any) {
+      throw new Error(`Analisa AI gagal: ${clientErr.message}`);
     }
   }
 
   throw new Error(
-    'Server backend AI belum aktif. Jalankan server dengan perintah "npm run dev" dan pastikan GEMINI_API_KEY sudah disetel.'
+    'Kunci API Gemini belum dipasang. Buka menu Pengaturan -> Konfigurasi AI untuk memasukkan API Key Anda.'
   );
 }
 
@@ -174,6 +247,7 @@ export async function chatFinancialWithAI(
   history: any[],
   financialData: any
 ): Promise<string> {
+  // 1. Try Backend
   try {
     const response = await fetch('/api/gemini/chat', {
       method: 'POST',
@@ -191,11 +265,39 @@ export async function chatFinancialWithAI(
     }
   } catch (err: any) {
     if (err.message && !err.message.includes('Unexpected token')) {
-      throw err;
+      // continue to client fallback
+    }
+  }
+
+  // 2. Client Fallback
+  const clientKey = getClientApiKey();
+  if (clientKey) {
+    try {
+      const ai = new GoogleGenAI({ apiKey: clientKey });
+      const prompt = `Anda adalah Asisten Keuangan Keluarga Pasangan Brankas Kerajaan.
+Data Keuangan Siklus:
+- Pemasukan: Rp ${financialData.income || 0}
+- Pengeluaran: Rp ${financialData.expense || 0}
+- Tabungan Bersih: Rp ${financialData.netSavings || 0}
+- Nama Pasangan: ${financialData.profile?.partner1Name || 'Suami'} & ${financialData.profile?.partner2Name || 'Istri'}
+
+Riwayat Chat:
+${history.map((h) => `${h.role}: ${h.text}`).join('\n')}
+
+User: ${message}`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: prompt,
+      });
+
+      return response.text || 'Maaf, saya tidak dapat merespon saat ini.';
+    } catch (clientErr: any) {
+      throw new Error(`Chatbot AI gagal: ${clientErr.message}`);
     }
   }
 
   throw new Error(
-    'Server backend AI belum aktif. Jalankan server dengan perintah "npm run dev" dan pastikan GEMINI_API_KEY sudah disetel.'
+    'Kunci API Gemini belum dipasang. Buka menu Pengaturan -> Konfigurasi AI untuk memasukkan API Key Anda.'
   );
 }

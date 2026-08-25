@@ -4,7 +4,6 @@ import { formatRupiah, formatShortRupiah } from '../../utils/formatters';
 import { IconRenderer } from '../Common/IconRenderer';
 import { CurrencyInput } from '../Common/CurrencyInput';
 import { Category } from '../../types';
-import { testGeminiConnection, validateGeminiApiKey, getClientApiKey } from '../../utils/aiService';
 import {
   X,
   Settings,
@@ -23,8 +22,6 @@ import {
   RefreshCw,
   Check,
   AlertCircle,
-  Sparkles,
-  ExternalLink,
 } from 'lucide-react';
 
 export const SettingsAndSyncModal: React.FC = () => {
@@ -52,12 +49,7 @@ export const SettingsAndSyncModal: React.FC = () => {
     requestConfirm,
   } = useFinancial();
 
-  const [activeTab, setActiveTab] = useState<'cycle' | 'categories' | 'sync' | 'security' | 'ai' | 'backup'>('cycle');
-
-  // AI API Key state
-  const [apiKeyInput, setApiKeyInput] = useState(() => getClientApiKey() || '');
-  const [isTestingApi, setIsTestingApi] = useState(false);
-  const [apiTestFeedback, setApiTestFeedback] = useState<{ success?: boolean; message?: string } | null>(null);
+  const [activeTab, setActiveTab] = useState<'cycle' | 'categories' | 'sync' | 'security' | 'backup'>('cycle');
 
   // Cycle & Budget form
   const [cycleStartDay, setCycleStartDay] = useState(profile.salaryCycleStartDay || 26);
@@ -273,7 +265,6 @@ export const SettingsAndSyncModal: React.FC = () => {
               { id: 'categories', label: 'Kategori Kustom', icon: Tag },
               { id: 'sync', label: 'Cloud Pasangan', icon: Cloud },
               { id: 'security', label: 'Kunci PIN & Enkripsi', icon: Shield },
-              { id: 'ai', label: 'Konfigurasi AI', icon: Sparkles },
               { id: 'backup', label: 'Backup / Restore', icon: Download },
             ].map((tab) => {
               const Icon = tab.icon;
@@ -597,132 +588,6 @@ export const SettingsAndSyncModal: React.FC = () => {
               </button>
             </div>
           </form>
-        )}
-
-        {/* Tab: Konfigurasi AI & Kunci API */}
-        {activeTab === 'ai' && (
-          <div className="space-y-4 pt-1">
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    <Sparkles className="w-4 h-4 text-amber-500" />
-                    <span>Kunci API Google Gemini (AI Studio)</span>
-                  </h4>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Digunakan untuk fitur Scan Nota AI, Analisa Kesehatan Finansial, dan Chatbot Asisten Keluarga.
-                  </p>
-                </div>
-                <a
-                  href="https://aistudio.google.com/app/apikey"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline shrink-0 bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800"
-                >
-                  <span>Dapatkan Kunci Gratis</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Gemini API Key
-                </label>
-                <input
-                  type="password"
-                  placeholder="AQ... atau AIza..."
-                  value={apiKeyInput}
-                  onChange={(e) => {
-                    setApiKeyInput(e.target.value);
-                    setApiTestFeedback(null);
-                  }}
-                  className="w-full text-xs font-mono rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-2.5 text-slate-900 dark:text-white"
-                />
-                <div className="mt-2 text-[11px] text-slate-500 dark:text-slate-400 space-y-1">
-                  <p>
-                    💡 <strong className="text-slate-700 dark:text-slate-200">Kunci API Gemini:</strong> Masukkan kunci API yang Anda buat di Google AI Studio (bisa berawalan "AQ..." atau "AIza...").
-                  </p>
-                  {apiKeyInput.trim().length >= 15 && (
-                    <p className="text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
-                      <Check className="w-3.5 h-3.5 shrink-0" />
-                      <span>Kunci API terdeteksi. Silakan klik tombol "Test Koneksi AI" di bawah untuk memastikan.</span>
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              {apiTestFeedback && (
-                <div
-                  className={`p-3 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
-                    apiTestFeedback.success
-                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
-                      : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-300'
-                  }`}
-                >
-                  {apiTestFeedback.success ? (
-                    <Check className="w-4 h-4 text-emerald-600 shrink-0" />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                  )}
-                  <span>{apiTestFeedback.message}</span>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
-                <button
-                  type="button"
-                  disabled={isTestingApi || !apiKeyInput.trim()}
-                  onClick={async () => {
-                    setIsTestingApi(true);
-                    setApiTestFeedback(null);
-                    try {
-                      const res = await testGeminiConnection(apiKeyInput);
-                      setApiTestFeedback(res);
-                    } catch (err: any) {
-                      setApiTestFeedback({ success: false, message: err.message });
-                    } finally {
-                      setIsTestingApi(false);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold hover:bg-slate-300 dark:hover:bg-slate-600 disabled:opacity-50 active:scale-95 transition-all"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isTestingApi ? 'animate-spin' : ''}`} />
-                  <span>{isTestingApi ? 'Menguji API...' : '🧪 Test Koneksi AI'}</span>
-                </button>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      localStorage.removeItem('gemini_api_key');
-                      setApiKeyInput('');
-                      setApiTestFeedback({ success: true, message: 'Kunci API berhasil dihapus.' });
-                    }}
-                    className="px-3 py-2 rounded-xl text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                  >
-                    Hapus
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const clean = apiKeyInput.trim();
-                      if (clean) {
-                        localStorage.setItem('gemini_api_key', clean);
-                        setSyncStatusMsg('Kunci API Gemini berhasil disimpan!');
-                        setTimeout(() => setSyncStatusMsg(''), 3000);
-                      } else {
-                        localStorage.removeItem('gemini_api_key');
-                      }
-                      setApiTestFeedback({ success: true, message: 'Kunci API tersimpan di browser ini.' });
-                    }}
-                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm active:scale-95"
-                  >
-                    Simpan Kunci API
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
         )}
 
         {/* Tab 5: Backup & Restore */}

@@ -32,7 +32,11 @@ export const AnalyticsTab: React.FC = () => {
     setFilterOptions,
     resetFilters,
     filteredTransactions,
+    showToast,
   } = useFinancial();
+
+  const [isExportingExcel, setIsExportingExcel] = React.useState(false);
+  const [isExportingPDF, setIsExportingPDF] = React.useState(false);
 
   // 1. Category Expense Breakdown
   const categoryStats = useMemo(() => {
@@ -141,40 +145,56 @@ export const AnalyticsTab: React.FC = () => {
       curr.setDate(curr.getDate() + 1);
     }
 
-    const maxAmount = Math.max(...days.map((d) => d.amount), 100000);
+    const maxAmount = Math.max(1, ...days.map((d) => d.amount));
 
     return { days, maxAmount };
   }, [transactions, activeCycle]);
 
   // Export handlers
-  const handleExportExcel = () => {
-    exportToExcel({
-      cycle: activeCycle,
-      transactions: filteredTransactions,
-      categories,
-      wallets,
-      banks,
-      bills,
-      totalIncome: cycleIncome,
-      totalExpense: cycleExpense,
-      netSavings: cycleNetSavings,
-      familyName: 'Brankas Kerajaan',
-    });
+  const handleExportExcel = async () => {
+    try {
+      setIsExportingExcel(true);
+      await exportToExcel({
+        cycle: activeCycle,
+        transactions: filteredTransactions,
+        categories,
+        wallets,
+        banks,
+        bills,
+        totalIncome: cycleIncome,
+        totalExpense: cycleExpense,
+        netSavings: cycleNetSavings,
+        familyName: 'Brankas Kerajaan',
+      });
+      showToast('📊 Laporan Excel (.xlsx) berhasil diunduh', 'success');
+    } catch (err) {
+      showToast('Gagal membuat laporan Excel', 'error');
+    } finally {
+      setIsExportingExcel(false);
+    }
   };
 
-  const handleExportPDF = () => {
-    exportToPDF({
-      cycle: activeCycle,
-      transactions: filteredTransactions,
-      categories,
-      wallets,
-      banks,
-      bills,
-      totalIncome: cycleIncome,
-      totalExpense: cycleExpense,
-      netSavings: cycleNetSavings,
-      familyName: 'Brankas Kerajaan',
-    });
+  const handleExportPDF = async () => {
+    try {
+      setIsExportingPDF(true);
+      await exportToPDF({
+        cycle: activeCycle,
+        transactions: filteredTransactions,
+        categories,
+        wallets,
+        banks,
+        bills,
+        totalIncome: cycleIncome,
+        totalExpense: cycleExpense,
+        netSavings: cycleNetSavings,
+        familyName: 'Brankas Kerajaan',
+      });
+      showToast('📄 Dokumen PDF berhasil dicetak', 'success');
+    } catch (err) {
+      showToast('Gagal mencetak dokumen PDF', 'error');
+    } finally {
+      setIsExportingPDF(false);
+    }
   };
 
   return (
@@ -196,20 +216,22 @@ export const AnalyticsTab: React.FC = () => {
         <div className="flex items-center gap-2 self-start sm:self-auto">
           <button
             id="btn-export-excel"
+            disabled={isExportingExcel}
             onClick={handleExportExcel}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 text-xs font-semibold active:scale-95 transition-all shadow-sm"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 disabled:opacity-60 text-xs font-semibold active:scale-95 transition-all shadow-sm"
           >
             <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-            <span>Ekspor Excel (.xlsx)</span>
+            <span>{isExportingExcel ? 'Menyiapkan Excel...' : 'Ekspor Excel (.xlsx)'}</span>
           </button>
 
           <button
             id="btn-export-pdf"
+            disabled={isExportingPDF}
             onClick={handleExportPDF}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 text-xs font-semibold active:scale-95 transition-all shadow-sm"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 disabled:opacity-60 text-xs font-semibold active:scale-95 transition-all shadow-sm"
           >
             <FileText className="w-4 h-4 text-rose-600" />
-            <span>Cetak PDF</span>
+            <span>{isExportingPDF ? 'Mencetak PDF...' : 'Cetak PDF'}</span>
           </button>
         </div>
       </div>

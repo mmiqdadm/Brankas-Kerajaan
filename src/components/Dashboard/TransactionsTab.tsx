@@ -33,6 +33,7 @@ export const TransactionsTab: React.FC = () => {
     setFilterOptions,
     resetFilters,
     filteredTransactions,
+    requestConfirm,
   } = useFinancial();
 
   const [activeTypeTab, setActiveTypeTab] = useState<'all' | 'expense' | 'income' | 'transfer'>('all');
@@ -58,9 +59,13 @@ export const TransactionsTab: React.FC = () => {
   };
 
   const handleDelete = (tx: Transaction) => {
-    if (confirm(`Hapus transaksi "${tx.description}" (${formatRupiah(tx.amount)})?`)) {
-      deleteTransaction(tx.id);
-    }
+    requestConfirm({
+      title: 'Hapus Catatan Transaksi?',
+      message: `Apakah Anda yakin ingin menghapus transaksi "${tx.description}" (${formatRupiah(tx.amount)})? Efek saldo akun akan otomatis dikembalikan.`,
+      confirmLabel: 'Hapus Transaksi',
+      isDestructive: true,
+      onConfirm: () => deleteTransaction(tx.id),
+    });
   };
 
   return (
@@ -206,8 +211,28 @@ export const TransactionsTab: React.FC = () => {
       {/* 4. Transactions List */}
       <div className="rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/70 shadow-sm overflow-hidden">
         {displayedTransactions.length === 0 ? (
-          <div className="p-12 text-center text-slate-400 text-xs">
-            Tidak ada transaksi yang cocok dengan kriteria pencarian / filter.
+          <div className="p-12 text-center flex flex-col items-center justify-center space-y-3">
+            <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-700/60 text-slate-400 flex items-center justify-center">
+              <Calendar className="w-6 h-6" />
+            </div>
+            <div>
+              <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200">Belum Ada Transaksi</h4>
+              <p className="text-xs text-slate-400 max-w-xs mt-1">
+                {filterOptions.searchQuery
+                  ? 'Tidak ada transaksi yang cocok dengan kata kunci pencarian.'
+                  : 'Belum ada transaksi pada kategori atau filter yang dipilih.'}
+              </p>
+            </div>
+            <button
+              onClick={() => {
+                setEditingTransaction(null);
+                setIsAddTxModalOpen(true);
+              }}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold active:scale-95 transition-all shadow-sm flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Tambah Transaksi Baru</span>
+            </button>
           </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-700/60">
@@ -218,10 +243,12 @@ export const TransactionsTab: React.FC = () => {
                   ? banks.find((b) => b.id === tx.sourceId)
                   : wallets.find((w) => w.id === tx.sourceId);
 
+              const destId = tx.destinationSourceId || tx.targetId;
+              const destType = tx.destinationSourceType || tx.targetType;
               const destinationAcc =
-                tx.destinationSourceType === 'bank'
-                  ? banks.find((b) => b.id === tx.destinationSourceId)
-                  : wallets.find((w) => w.id === tx.destinationSourceId);
+                destType === 'bank'
+                  ? banks.find((b) => b.id === destId)
+                  : wallets.find((w) => w.id === destId);
 
               const isExpense = tx.type === 'expense';
               const isIncome = tx.type === 'income';

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useFinancial } from '../../context/FinancialContext';
 import { formatShortRupiah } from '../../utils/formatters';
 import { IconRenderer } from '../Common/IconRenderer';
+import { CurrencyInput } from '../Common/CurrencyInput';
 import { compressImageFile } from '../../utils/imageCompressor';
 import {
   X,
@@ -284,40 +285,17 @@ export const AddTransactionModal: React.FC = () => {
               </button>
             </div>
           
-          {/* Amount input & Quick Bumps */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Nominal Transaksi (Rp)
-            </label>
-            <div className="relative">
-              <span className="absolute left-3.5 top-2.5 text-base font-bold text-slate-400">Rp</span>
-              <input
-                id="input-tx-amount"
-                type="number"
-                required
-                min="1"
-                placeholder="0"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                className="w-full text-lg font-black rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5 pl-12 text-slate-900 dark:text-white"
-                autoFocus
-              />
-            </div>
-
-            {/* Shortcut amount buttons */}
-            <div className="flex items-center gap-1.5 mt-2 overflow-x-auto no-scrollbar py-0.5">
-              {[20000, 50000, 100000, 250000, 500000, 1000000].map((val) => (
-                <button
-                  key={val}
-                  type="button"
-                  onClick={() => addAmountBump(val)}
-                  className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-950 dark:hover:text-emerald-300 shrink-0 transition-colors"
-                >
-                  +{formatShortRupiah(val)}
-                </button>
-              ))}
-            </div>
-          </div>
+          {/* Amount input with live formatting & terbilang */}
+          <CurrencyInput
+            id="input-tx-amount"
+            label="Nominal Transaksi (Rp)"
+            required
+            size="lg"
+            autoFocus
+            value={amount}
+            onChange={(val) => setAmount(val)}
+            shortcutAmounts={[20000, 50000, 100000, 250000, 500000, 1000000]}
+          />
 
           {/* Description */}
           <div>

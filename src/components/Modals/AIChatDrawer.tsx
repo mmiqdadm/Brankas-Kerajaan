@@ -81,8 +81,8 @@ export const AIChatDrawer: React.FC = () => {
     setIsLoading(true);
 
     try {
-      // Build conversation history for API
-      const history = messages.map((m) => ({
+      // Build conversation history for API (sliding window: last 10 messages for efficiency)
+      const history = messages.slice(-10).map((m) => ({
         role: m.role === 'user' ? ('user' as const) : ('model' as const),
         text: m.content,
       }));

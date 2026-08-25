@@ -12,6 +12,9 @@ import {
   ChatMessage,
   FilterOptions,
   CyclePeriod,
+  ToastMessage,
+  ToastType,
+  ConfirmDialogOptions,
 } from '../types';
 import {
   DEFAULT_CATEGORIES,
@@ -23,7 +26,7 @@ import {
   DEFAULT_PROFILE,
   generateInitialTransactions,
 } from '../utils/mockInitialData';
-import { calculateCyclePeriod, toDateInputValue } from '../utils/formatters';
+import { calculateCyclePeriod, toDateInputValue, formatRupiah } from '../utils/formatters';
 
 interface FinancialContextType {
   // Core Data
@@ -41,6 +44,14 @@ interface FinancialContextType {
   isDarkMode: boolean;
   isLocked: boolean;
   activeCycle: CyclePeriod;
+
+  // Global Feedback & Modals
+  toasts: ToastMessage[];
+  showToast: (message: string, type?: ToastType, duration?: number) => void;
+  dismissToast: (id: string) => void;
+  confirmDialog: ConfirmDialogOptions | null;
+  requestConfirm: (options: ConfirmDialogOptions) => void;
+  closeConfirm: () => void;
 
   // Modals & UI state
   isAddTxModalOpen: boolean;
@@ -226,6 +237,30 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [filterOptions, setFilterOptions] = useState<FilterOptions>(initialFilterOptions);
 
+  // Global Feedback States
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogOptions | null>(null);
+
+  const showToast = (message: string, type: ToastType = 'success', duration: number = 3500) => {
+    const id = `toast_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
+    setToasts((prev) => [...prev, { id, message, type, duration }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, duration);
+  };
+
+  const dismissToast = (id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  const requestConfirm = (options: ConfirmDialogOptions) => {
+    setConfirmDialog(options);
+  };
+
+  const closeConfirm = () => {
+    setConfirmDialog(null);
+  };
+
   // Dark Mode
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     try {
@@ -358,11 +393,19 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     profile.childName,
   ]);
 
-  // LIVE BACKGROUND POLLING: Poll cloud room every 3.5s for partner updates
+  // LIVE BACKGROUND POLLING: Poll cloud room adaptively (checks visibility & online status)
   useEffect(() => {
     if (!profile.syncRoomCode) return;
 
+    let isPolling = false;
+
     const pollRemoteData = async () => {
+      // Don't poll if browser is offline or tab is hidden
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (isPolling) return;
+
+      isPolling = true;
       try {
         const roomCode = profile.syncRoomCode;
         if (!roomCode) return;
@@ -397,20 +440,23 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
                 syncLastUpdated: remoteTime,
               }));
             }
+            showToast('🔄 Data terbaru dari pasangan berhasil disinkronkan', 'info', 2500);
           }
         }
       } catch (err) {
         // Silent catch for background live sync polling
+      } finally {
+        isPolling = false;
       }
     };
 
     // Immediate poll when mounted or room code changes
     pollRemoteData();
 
-    // Periodic polling every 3.5 seconds
-    const interval = setInterval(pollRemoteData, 3500);
+    // Periodic polling every 4.5 seconds
+    const interval = setInterval(pollRemoteData, 4500);
 
-    // Also poll immediately when tab gains focus
+    // Also poll immediately when tab gains focus or becomes visible
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         pollRemoteData();
@@ -634,6 +680,12 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
 
     setTransactions((prev) => [newTx, ...prev]);
+    showToast(
+      newTx.type === 'expense'
+        ? `✅ Pengeluaran ${newTx.description} (${formatRupiah(newTx.amount)}) dicatat`
+        : `💰 Pemasukan ${newTx.description} (${formatRupiah(newTx.amount)}) dicatat`,
+      'success'
+    );
     return { success: true };
   };
 
@@ -697,6 +749,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
 
     // Prepend all new transactions
     setTransactions((prev) => [...createdTxs, ...prev]);
+    showToast(`🧾 ${createdTxs.length} item struk belanja berhasil dicatat!`, 'success');
 
     return { success: true, count: createdTxs.length };
   };
@@ -765,6 +818,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
 
     setTransactions((prev) => prev.map((t) => (t.id === id ? merged : t)));
+    showToast('Transaksi berhasil diperbarui', 'success');
     return { success: true };
   };
 
@@ -801,6 +855,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
 
     setTransactions((prev) => prev.filter((t) => t.id !== id));
+    showToast('🗑️ Transaksi telah dihapus', 'info');
   };
 
   // Transfer funds
@@ -855,6 +910,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       sourceType,
       targetId,
       targetType,
+      destinationSourceId: targetId,
+      destinationSourceType: targetType,
       description: description || 'Transfer Dana',
       payer,
       tags: ['Transfer'],
@@ -862,6 +919,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     };
 
     setTransactions((prev) => [newTx, ...prev]);
+    showToast(`🔄 Transfer dana ${formatRupiah(amount)} berhasil`, 'success');
     return { success: true };
   };
 
@@ -873,14 +931,18 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       balance: initialBalance,
     };
     setWallets((prev) => [...prev, newWallet]);
+    showToast(`✨ Kantong "${walletData.name}" berhasil dibuat`, 'success');
   };
 
   const updateWallet = (id: string, updated: Partial<Wallet>) => {
     setWallets((prev) => prev.map((w) => (w.id === id ? { ...w, ...updated } : w)));
+    showToast('Kantong berhasil diperbarui', 'success');
   };
 
   const deleteWallet = (id: string) => {
+    const wName = wallets.find((w) => w.id === id)?.name || 'Kantong';
     setWallets((prev) => prev.filter((w) => w.id !== id));
+    showToast(`🗑️ ${wName} telah dihapus`, 'info');
   };
 
   // Bank Accounts CRUD
@@ -891,14 +953,18 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       balance: initialBalance,
     };
     setBanks((prev) => [...prev, newBank]);
+    showToast(`🏦 Rekening Bank "${bankData.name}" berhasil ditambahkan`, 'success');
   };
 
   const updateBankAccount = (id: string, updated: Partial<BankAccount>) => {
     setBanks((prev) => prev.map((b) => (b.id === id ? { ...b, ...updated } : b)));
+    showToast('Rekening bank berhasil diperbarui', 'success');
   };
 
   const deleteBankAccount = (id: string) => {
+    const bName = banks.find((b) => b.id === id)?.name || 'Rekening';
     setBanks((prev) => prev.filter((b) => b.id !== id));
+    showToast(`🗑️ ${bName} telah dihapus`, 'info');
   };
 
   // Categories CRUD
@@ -908,14 +974,17 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       id: `cat_custom_${Date.now()}`,
     };
     setCategories((prev) => [...prev, newCat]);
+    showToast(`🏷️ Kategori "${catData.name}" berhasil dibuat`, 'success');
   };
 
   const updateCategory = (id: string, updated: Partial<Category>) => {
     setCategories((prev) => prev.map((c) => (c.id === id ? { ...c, ...updated } : c)));
+    showToast('Kategori berhasil diperbarui', 'success');
   };
 
   const deleteCategory = (id: string) => {
     setCategories((prev) => prev.filter((c) => c.id !== id));
+    showToast('Kategori telah dihapus', 'info');
   };
 
   // Recurring Bills CRUD & Payment
@@ -926,14 +995,18 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       isPaidThisCycle: false,
     };
     setBills((prev) => [...prev, newBill]);
+    showToast(`⏰ Tagihan "${billData.name}" berhasil ditambahkan`, 'success');
   };
 
   const updateBill = (id: string, updated: Partial<RecurringBill>) => {
     setBills((prev) => prev.map((b) => (b.id === id ? { ...b, ...updated } : b)));
+    showToast('Tagihan berhasil diperbarui', 'success');
   };
 
   const deleteBill = (id: string) => {
+    const billName = bills.find((b) => b.id === id)?.name || 'Tagihan';
     setBills((prev) => prev.filter((b) => b.id !== id));
+    showToast(`🗑️ ${billName} telah dihapus`, 'info');
   };
 
   const payBill = (billId: string, walletId: string, customAmount?: number): { success: boolean; error?: string } => {
@@ -977,6 +1050,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       )
     );
 
+    showToast(`✅ Tagihan ${bill.name} (${formatRupiah(paymentAmount)}) berhasil dibayar`, 'success');
     return { success: true };
   };
 
@@ -1042,12 +1116,18 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       if (res.ok && resData.success) {
         setLastSyncTime(resData.updatedAt);
         setProfile((prev) => ({ ...prev, syncLastUpdated: resData.updatedAt }));
-        return { success: true, message: isManual ? 'Sinkronisasi berhasil! Data tersimpan di Cloud Bersama.' : 'Tersinkronisasi otomatis.' };
+        const msg = isManual ? 'Sinkronisasi berhasil! Data tersimpan di Cloud Bersama.' : 'Tersinkronisasi otomatis.';
+        showToast(msg, 'success');
+        return { success: true, message: msg };
       } else {
-        return { success: false, message: resData.error || 'Gagal sinkronisasi' };
+        const errMsg = resData.error || 'Gagal sinkronisasi';
+        showToast(errMsg, 'error');
+        return { success: false, message: errMsg };
       }
     } catch (err: any) {
-      return { success: false, message: err.message || 'Koneksi gagal' };
+      const errMsg = err.message || 'Koneksi gagal';
+      showToast(errMsg, 'error');
+      return { success: false, message: errMsg };
     } finally {
       setIsSyncing(false);
     }
@@ -1065,6 +1145,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     setProfile(DEFAULT_PROFILE);
     setChatMessages([]);
     setAISummary(null);
+    showToast('Data dikembalikan ke pengaturan awal', 'info');
   };
 
   // Clear all transactions and zero all bank/wallet balances for real-life usage
@@ -1075,6 +1156,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     setBills((prev) => prev.map((b) => ({ ...b, isPaidThisCycle: false, lastPaidDate: undefined })));
     setChatMessages([]);
     setAISummary(null);
+    showToast('Semua transaksi dan saldo telah dikosongkan', 'info');
   };
 
   const value: FinancialContextType = {
@@ -1092,6 +1174,13 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     isDarkMode,
     isLocked,
     activeCycle,
+
+    toasts,
+    showToast,
+    dismissToast,
+    confirmDialog,
+    requestConfirm,
+    closeConfirm,
 
     isAddTxModalOpen,
     isTransferModalOpen,

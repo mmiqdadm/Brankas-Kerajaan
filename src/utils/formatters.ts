@@ -173,3 +173,26 @@ export function isDateInCycle(dateStr: string, cycle: CyclePeriod): boolean {
   if (!dateStr) return false;
   return dateStr >= cycle.startDate && dateStr <= cycle.endDate;
 }
+
+const SATUAN = ['', 'Satu', 'Dua', 'Tiga', 'Empat', 'Lima', 'Enam', 'Tujuh', 'Delapan', 'Sembilan', 'Sepuluh', 'Sebelas'];
+
+function konversiAngka(n: number): string {
+  n = Math.floor(Math.abs(n));
+  if (n < 12) return SATUAN[n];
+  if (n < 20) return `${konversiAngka(n - 10)} Belas`;
+  if (n < 100) return `${konversiAngka(Math.floor(n / 10))} Puluh ${konversiAngka(n % 10)}`.trim();
+  if (n < 200) return `Seratus ${konversiAngka(n - 100)}`.trim();
+  if (n < 1000) return `${konversiAngka(Math.floor(n / 100))} Ratus ${konversiAngka(n % 100)}`.trim();
+  if (n < 2000) return `Seribu ${konversiAngka(n - 1000)}`.trim();
+  if (n < 1000000) return `${konversiAngka(Math.floor(n / 1000))} Ribu ${konversiAngka(n % 1000)}`.trim();
+  if (n < 1000000000) return `${konversiAngka(Math.floor(n / 1000000))} Juta ${konversiAngka(n % 1000000)}`.trim();
+  if (n < 1000000000000) return `${konversiAngka(Math.floor(n / 1000000000))} Miliar ${konversiAngka(n % 1000000000)}`.trim();
+  return `${konversiAngka(Math.floor(n / 1000000000000))} Triliun ${konversiAngka(n % 1000000000000)}`.trim();
+}
+
+export function angkaTerbilang(amount: number): string {
+  if (!amount || amount === 0 || isNaN(amount)) return '';
+  const hasil = konversiAngka(Math.round(amount));
+  return hasil ? `${hasil} Rupiah` : '';
+}
+

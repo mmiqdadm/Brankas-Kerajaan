@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useFinancial } from '../../context/FinancialContext';
 import { formatRupiah, formatShortRupiah } from '../../utils/formatters';
 import { IconRenderer } from '../Common/IconRenderer';
+import { CurrencyInput } from '../Common/CurrencyInput';
 import { Wallet, BankAccount } from '../../types';
 import {
   Building2,
@@ -31,6 +32,7 @@ export const WalletsAndBanksTab: React.FC = () => {
     updateWallet,
     deleteWallet,
     setIsTransferModalOpen,
+    requestConfirm,
   } = useFinancial();
 
   // Modals for add/edit bank & pocket
@@ -306,9 +308,13 @@ export const WalletsAndBanksTab: React.FC = () => {
                   {banks.length > 1 && (
                     <button
                       onClick={() => {
-                        if (confirm(`Hapus rekening ${bank.name}?`)) {
-                          deleteBankAccount(bank.id);
-                        }
+                        requestConfirm({
+                          title: 'Hapus Rekening Bank?',
+                          message: `Apakah Anda yakin ingin menghapus rekening "${bank.name}" (${formatRupiah(bank.balance)})?`,
+                          confirmLabel: 'Hapus Rekening',
+                          isDestructive: true,
+                          onConfirm: () => deleteBankAccount(bank.id),
+                        });
                       }}
                       className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                       title="Hapus Rekening"
@@ -405,9 +411,13 @@ export const WalletsAndBanksTab: React.FC = () => {
                       {wallets.length > 1 && (
                         <button
                           onClick={() => {
-                            if (confirm(`Hapus kantong ${w.name}?`)) {
-                              deleteWallet(w.id);
-                            }
+                            requestConfirm({
+                              title: 'Hapus Kantong Belanja?',
+                              message: `Apakah Anda yakin ingin menghapus kantong "${w.name}" (${formatRupiah(w.balance)})?`,
+                              confirmLabel: 'Hapus Kantong',
+                              isDestructive: true,
+                              onConfirm: () => deleteWallet(w.id),
+                            });
                           }}
                           className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                           title="Hapus Kantong"
@@ -525,16 +535,12 @@ export const WalletsAndBanksTab: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Saldo Saat Ini (Rp)
-                </label>
-                <input
-                  type="number"
+                <CurrencyInput
+                  label="Saldo Saat Ini (Rp)"
                   required
-                  min="0"
                   value={bankFormData.initialBalance}
-                  onChange={(e) => setBankFormData({ ...bankFormData, initialBalance: Number(e.target.value) })}
-                  className="w-full text-xs rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5 text-slate-900 dark:text-white font-bold"
+                  onChange={(val) => setBankFormData({ ...bankFormData, initialBalance: val })}
+                  shortcutAmounts={[1000000, 5000000, 10000000, 25000000]}
                 />
               </div>
 
@@ -621,48 +627,35 @@ export const WalletsAndBanksTab: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Tipe Dompet
-                  </label>
-                  <select
-                    value={walletFormData.type}
-                    onChange={(e) => setWalletFormData({ ...walletFormData, type: e.target.value as any })}
-                    className="w-full text-xs rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5 text-slate-900 dark:text-white"
-                  >
-                    <option value="pocket">Kantong Pos Anggaran</option>
-                    <option value="ewallet">E-Wallet (GoPay, OVO, ShopeePay)</option>
-                    <option value="cash">Uang Kas Tunai</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Target Alokasi/Bulan (Opsional)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    placeholder="Rp 0"
-                    value={walletFormData.targetBudget}
-                    onChange={(e) => setWalletFormData({ ...walletFormData, targetBudget: Number(e.target.value) })}
-                    className="w-full text-xs rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5 text-slate-900 dark:text-white"
-                  />
-                </div>
-              </div>
-
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Saldo Awal / Saat Ini (Rp)
+                  Tipe Dompet
                 </label>
-                <input
-                  type="number"
+                <select
+                  value={walletFormData.type}
+                  onChange={(e) => setWalletFormData({ ...walletFormData, type: e.target.value as any })}
+                  className="w-full text-xs rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5 text-slate-900 dark:text-white"
+                >
+                  <option value="pocket">Kantong Pos Anggaran</option>
+                  <option value="ewallet">E-Wallet (GoPay, OVO, ShopeePay)</option>
+                  <option value="cash">Uang Kas Tunai</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <CurrencyInput
+                  label="Target Alokasi/Bulan"
+                  value={walletFormData.targetBudget}
+                  onChange={(val) => setWalletFormData({ ...walletFormData, targetBudget: val })}
+                  shortcutAmounts={[500000, 1000000, 2000000]}
+                />
+
+                <CurrencyInput
+                  label="Saldo Saat Ini"
                   required
-                  min="0"
                   value={walletFormData.initialBalance}
-                  onChange={(e) => setWalletFormData({ ...walletFormData, initialBalance: Number(e.target.value) })}
-                  className="w-full text-xs rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5 text-slate-900 dark:text-white font-bold"
+                  onChange={(val) => setWalletFormData({ ...walletFormData, initialBalance: val })}
+                  shortcutAmounts={[100000, 250000, 500000, 1000000]}
                 />
               </div>
 

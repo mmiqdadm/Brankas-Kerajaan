@@ -155,3 +155,25 @@ export interface CyclePeriod {
   percentElapsed: number;
   formattedLabel: string;
 }
+
+export type ToastType = 'success' | 'error' | 'info' | 'warning';
+
+export interface ToastMessage {
+  id: string;
+  message: string;
+  type: ToastType;
+  duration?: number;
+}
+
+export interface ConfirmDialogOptions {
+  title: string;
+  message: string;
+  confirmText?: string;
+  confirmLabel?: string;
+  cancelText?: string;
+  cancelLabel?: string;
+  isDestructive?: boolean;
+  onConfirm: () => void;
+  onCancel?: () => void;
+}
+

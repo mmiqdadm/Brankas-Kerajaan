@@ -3,6 +3,7 @@ import { useFinancial } from '../../context/FinancialContext';
 import { formatRupiah, formatShortRupiah } from '../../utils/formatters';
 import { RecurringBill } from '../../types';
 import { IconRenderer } from '../Common/IconRenderer';
+import { CurrencyInput } from '../Common/CurrencyInput';
 import {
   Clock,
   CheckCircle2,
@@ -26,6 +27,7 @@ export const RecurringBillsTab: React.FC = () => {
     updateBill,
     deleteBill,
     payBill,
+    requestConfirm,
   } = useFinancial();
 
   // Modals
@@ -267,9 +269,13 @@ export const RecurringBillsTab: React.FC = () => {
                     </button>
                     <button
                       onClick={() => {
-                        if (confirm(`Hapus tagihan ${bill.name}?`)) {
-                          deleteBill(bill.id);
-                        }
+                        requestConfirm({
+                          title: 'Hapus Tagihan Rutin?',
+                          message: `Apakah Anda yakin ingin menghapus tagihan bulanan "${bill.name}" (${formatRupiah(bill.amount)})?`,
+                          confirmLabel: 'Hapus Tagihan',
+                          isDestructive: true,
+                          onConfirm: () => deleteBill(bill.id),
+                        });
                       }}
                       className="p-1 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                       title="Hapus Tagihan"
@@ -374,17 +380,13 @@ export const RecurringBillsTab: React.FC = () => {
               </p>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Nominal Pembayaran (Rp)
-              </label>
-              <input
-                type="number"
-                value={customPayAmount}
-                onChange={(e) => setCustomPayAmount(Number(e.target.value))}
-                className="w-full text-xs rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5 text-slate-900 dark:text-white font-bold"
-              />
-            </div>
+            <CurrencyInput
+              label="Nominal Pembayaran (Rp)"
+              required
+              value={customPayAmount}
+              onChange={(val) => setCustomPayAmount(val)}
+              shortcutAmounts={[50000, 100000, 200000, 500000]}
+            />
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
@@ -458,35 +460,27 @@ export const RecurringBillsTab: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Nominal / Estimasi (Rp)
-                  </label>
-                  <input
-                    type="number"
-                    required
-                    min="0"
-                    value={formData.amount}
-                    onChange={(e) => setFormData({ ...formData, amount: Number(e.target.value) })}
-                    className="w-full text-xs rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5 text-slate-900 dark:text-white font-bold"
-                  />
-                </div>
+              <CurrencyInput
+                label="Nominal / Estimasi Tagihan (Rp)"
+                required
+                value={formData.amount}
+                onChange={(val) => setFormData({ ...formData, amount: val })}
+                shortcutAmounts={[100000, 250000, 500000, 1000000]}
+              />
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Jatuh Tempo (Tgl 1-31)
-                  </label>
-                  <input
-                    type="number"
-                    required
-                    min="1"
-                    max="31"
-                    value={formData.dueDay}
-                    onChange={(e) => setFormData({ ...formData, dueDay: Number(e.target.value) })}
-                    className="w-full text-xs rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5 text-slate-900 dark:text-white font-bold"
-                  />
-                </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Jatuh Tempo (Tgl 1-31)
+                </label>
+                <input
+                  type="number"
+                  required
+                  min="1"
+                  max="31"
+                  value={formData.dueDay}
+                  onChange={(e) => setFormData({ ...formData, dueDay: Number(e.target.value) })}
+                  className="w-full text-xs rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5 text-slate-900 dark:text-white font-bold"
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">

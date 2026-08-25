@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useFinancial } from '../../context/FinancialContext';
 import { formatRupiah, formatShortRupiah } from '../../utils/formatters';
+import { CurrencyInput } from '../Common/CurrencyInput';
 import {
   X,
   ArrowRightLeft,
@@ -17,7 +18,7 @@ export const TransferModal: React.FC = () => {
     banks,
     wallets,
     profile,
-    addTransaction,
+    transferFunds,
   } = useFinancial();
 
   const [fromType, setFromType] = useState<'bank' | 'wallet'>('bank');
@@ -73,21 +74,18 @@ export const TransferModal: React.FC = () => {
       return;
     }
 
-    const desc = `Transfer ${sourceAccount?.name || ''} ke ${targetAccount?.name || ''}`;
+    const desc = notes.trim() || `Transfer ${sourceAccount?.name || ''} ke ${targetAccount?.name || ''}`;
 
-    const res = addTransaction({
-      type: 'transfer',
-      amount: numAmount,
-      description: desc,
-      categoryId: '',
-      sourceType: fromType,
-      sourceId: fromId,
-      destinationSourceType: toType,
-      destinationSourceId: toId,
-      date,
+    const res = transferFunds(
+      fromId,
+      fromType,
+      toId,
+      toType,
+      numAmount,
+      desc,
       payer,
-      notes: notes.trim(),
-    });
+      date
+    );
 
     if (!res.success) {
       setError(res.error || 'Gagal memproses pemindahan dana');
@@ -209,37 +207,15 @@ export const TransferModal: React.FC = () => {
             </div>
 
             {/* Amount */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Nominal Transfer (Rp)
-              </label>
-              <div className="relative">
-                <span className="absolute left-3.5 top-2.5 text-base font-bold text-slate-400">Rp</span>
-                <input
-                  type="number"
-                  required
-                  min="1"
-                  placeholder="0"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  className="w-full text-lg font-black rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5 pl-12 text-slate-900 dark:text-white"
-                />
-              </div>
-
-              {/* Shortcut amounts */}
-              <div className="flex items-center gap-1.5 mt-2 overflow-x-auto no-scrollbar">
-                {[250000, 500000, 1000000, 2000000, 5000000].map((val) => (
-                  <button
-                    key={val}
-                    type="button"
-                    onClick={() => handleQuickAmount(val)}
-                    className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-blue-50 hover:text-blue-700 dark:hover:bg-blue-950 dark:hover:text-blue-300 shrink-0 transition-colors"
-                  >
-                    {formatShortRupiah(val)}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <CurrencyInput
+              label="Nominal Transfer (Rp)"
+              required
+              size="lg"
+              autoFocus
+              value={amount}
+              onChange={(val) => setAmount(val)}
+              shortcutAmounts={[250000, 500000, 1000000, 2000000, 5000000]}
+            />
 
             {/* Notes & Payer */}
             <div className="grid grid-cols-2 gap-3">

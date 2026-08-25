@@ -41,7 +41,7 @@ function getGeminiClient(): GoogleGenAI {
 
 // Preferred lightweight model for fast latency & high request limits
 const PREFERRED_MODEL = "gemini-3.1-flash-lite";
-const FALLBACK_MODEL = "gemini-3.7-flash";
+const FALLBACK_MODEL = "gemini-3.6-flash";
 
 // 1. Health check
 app.get("/api/health", (_req, res) => {

@@ -1,5 +1,8 @@
 import { GoogleGenAI, Type } from '@google/genai';
 
+const PRIMARY_MODEL = 'gemini-3.1-flash-lite';
+const FALLBACK_MODEL = 'gemini-3.6-flash';
+
 // Safe helper to extract and parse JSON from API response or AI text
 function safeExtractJson(text: string): any {
   if (!text) return {};
@@ -49,7 +52,7 @@ export function validateGeminiApiKey(key: string): { valid: boolean; message: st
 }
 
 /**
- * Test connection to Gemini API
+ * Test connection to Gemini API using Gemini 3.1 Flash Lite
  */
 export async function testGeminiConnection(customKey?: string): Promise<{ success: boolean; message: string }> {
   const apiKey = customKey?.trim() || getClientApiKey();
@@ -67,12 +70,21 @@ export async function testGeminiConnection(customKey?: string): Promise<{ succes
 
   try {
     const ai = new GoogleGenAI({ apiKey });
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: 'Balas dengan 1 kata: OK',
-    });
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model: PRIMARY_MODEL,
+        contents: 'Balas dengan 1 kata: OK',
+      });
+    } catch (_primaryErr) {
+      response = await ai.models.generateContent({
+        model: FALLBACK_MODEL,
+        contents: 'Balas dengan 1 kata: OK',
+      });
+    }
+
     if (response.text) {
-      return { success: true, message: 'Koneksi ke Google Gemini AI Berhasil! 🎉' };
+      return { success: true, message: `Koneksi ke Google Gemini AI (${PRIMARY_MODEL}) Berhasil! 🎉` };
     }
     return { success: false, message: 'Tidak menerima respon dari Gemini.' };
   } catch (err: any) {
@@ -130,57 +142,70 @@ export async function scanReceiptWithAI(
 Ekstrak informasi toko serta RINCIAN SETIAP ITEM BARANG/JASA yang dibeli secara terpisah dalam format JSON murni.
 Daftar Kategori: ${existingCategories.join(', ') || 'Belanja Dapur & Makan, Tagihan & Utilitas, Transportasi & Bensin, Cicilan & Tempat Tinggal, Anak & Pendidikan, Kesehatan & Skincare, Jajan & Hiburan, Sedekah & Zakat, Perbaikan & Darurat, Lain-lain'}.`;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: {
-          parts: [
-            { inlineData: { data: cleanBase64, mimeType: 'image/jpeg' } },
-            { text: promptText },
-          ],
-        },
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              merchant: { type: Type.STRING },
-              date: { type: Type.STRING },
-              totalAmount: { type: Type.NUMBER },
-              suggestedCategory: { type: Type.STRING },
-              notes: { type: Type.STRING },
+      const contents = {
+        parts: [
+          { inlineData: { data: cleanBase64, mimeType: 'image/jpeg' } },
+          { text: promptText },
+        ],
+      };
+
+      const schemaConfig = {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            merchant: { type: Type.STRING },
+            date: { type: Type.STRING },
+            totalAmount: { type: Type.NUMBER },
+            suggestedCategory: { type: Type.STRING },
+            notes: { type: Type.STRING },
+            items: {
+              type: Type.ARRAY,
               items: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    name: { type: Type.STRING },
-                    qty: { type: Type.NUMBER },
-                    price: { type: Type.NUMBER },
-                    originalPrice: { type: Type.NUMBER },
-                    discount: { type: Type.NUMBER },
-                    category: { type: Type.STRING },
-                    notes: { type: Type.STRING },
-                  },
-                  required: ['name', 'price'],
+                type: Type.OBJECT,
+                properties: {
+                  name: { type: Type.STRING },
+                  qty: { type: Type.NUMBER },
+                  price: { type: Type.NUMBER },
+                  originalPrice: { type: Type.NUMBER },
+                  discount: { type: Type.NUMBER },
+                  category: { type: Type.STRING },
+                  notes: { type: Type.STRING },
                 },
+                required: ['name', 'price'],
               },
             },
-            required: ['merchant', 'totalAmount', 'items'],
           },
+          required: ['merchant', 'totalAmount', 'items'],
         },
-      });
+      };
+
+      let response;
+      try {
+        response = await ai.models.generateContent({
+          model: PRIMARY_MODEL,
+          contents,
+          config: schemaConfig,
+        });
+      } catch (_primaryErr) {
+        response = await ai.models.generateContent({
+          model: FALLBACK_MODEL,
+          contents,
+          config: schemaConfig,
+        });
+      }
 
       const parsed = safeExtractJson(response.text || '{}');
       return parsed;
     } catch (clientErr: any) {
       console.error('Client-side Gemini failed:', clientErr);
-      throw new Error(`Gagal memproses struk dengan Gemini API: ${clientErr.message || 'Periksa API Key Anda'}`);
+      throw new Error(`Gagal memproses struk dengan Gemini AI: ${clientErr.message || 'Periksa API Key Anda'}`);
     }
   }
 
   // 3. Informative Error Description
   throw new Error(
-    'Kunci API Gemini (berawalan "AIza...") belum dipasang. Buka menu Pengaturan -> Konfigurasi AI untuk memasukkan API Key Gemini Anda secara langsung.'
+    'Kunci API Gemini belum dipasang. Buka menu Pengaturan -> Konfigurasi AI untuk memasukkan API Key Gemini Anda.'
   );
 }
 
@@ -220,13 +245,24 @@ Berikut adalah data keuangan rumah tangga pengguna:
 ${JSON.stringify(financialData, null, 2)}
 Berikan evaluasi kesehatan finansial dalam format JSON dengan properti: healthScore (0-100), status (Sehat/Waspada/Kritis), summary, keyInsights (array string), actionableTips (array string), funFacts (array string), burnRateEvaluation.`;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-        },
-      });
+      let response;
+      try {
+        response = await ai.models.generateContent({
+          model: PRIMARY_MODEL,
+          contents: prompt,
+          config: {
+            responseMimeType: 'application/json',
+          },
+        });
+      } catch (_e) {
+        response = await ai.models.generateContent({
+          model: FALLBACK_MODEL,
+          contents: prompt,
+          config: {
+            responseMimeType: 'application/json',
+          },
+        });
+      }
 
       return safeExtractJson(response.text || '{}');
     } catch (clientErr: any) {
@@ -282,14 +318,22 @@ Data Keuangan Siklus:
 - Nama Pasangan: ${financialData.profile?.partner1Name || 'Suami'} & ${financialData.profile?.partner2Name || 'Istri'}
 
 Riwayat Chat:
-${history.map((h) => `${h.role}: ${h.text}`).join('\n')}
+${history.map((h: any) => `${h.role}: ${h.text || h.content}`).join('\n')}
 
 User: ${message}`;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt,
-      });
+      let response;
+      try {
+        response = await ai.models.generateContent({
+          model: PRIMARY_MODEL,
+          contents: prompt,
+        });
+      } catch (_e) {
+        response = await ai.models.generateContent({
+          model: FALLBACK_MODEL,
+          contents: prompt,
+        });
+      }
 
       return response.text || 'Maaf, saya tidak dapat merespon saat ini.';
     } catch (clientErr: any) {

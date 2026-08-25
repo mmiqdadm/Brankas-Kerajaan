@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useFinancial } from '../../context/FinancialContext';
 import { formatRupiah, formatShortRupiah } from '../../utils/formatters';
+import { analyzeFinancialWithAI } from '../../utils/aiService';
 import confetti from 'canvas-confetti';
 import {
   X,
@@ -52,33 +53,24 @@ export const AIAssistantModal: React.FC = () => {
       setIsLoading(true);
       setError('');
 
-      const response = await fetch('/api/gemini/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          cycle: activeCycle,
-          income: cycleIncome,
-          expense: cycleExpense,
-          netSavings: cycleNetSavings,
-          budgetThresholds,
-          unpaidBillsTotal,
-          dailyAverage: dailyExpenseAverage,
-          forecastExpense: forecastEndCycleExpense,
-          categories,
-          wallets,
-          transactions: transactions.slice(0, 30),
-          profile,
-        }),
+      const analysis = await analyzeFinancialWithAI({
+        cycle: activeCycle,
+        income: cycleIncome,
+        expense: cycleExpense,
+        netSavings: cycleNetSavings,
+        budgetThresholds,
+        unpaidBillsTotal,
+        dailyAverage: dailyExpenseAverage,
+        forecastExpense: forecastEndCycleExpense,
+        categories,
+        wallets,
+        transactions: transactions.slice(0, 30),
+        profile,
       });
 
-      const data = await response.json();
-      if (!response.ok || !data.success) {
-        throw new Error(data.error || 'Gagal memuat analisa AI');
-      }
+      setAnalysisResult(analysis);
 
-      setAnalysisResult(data.analysis);
-
-      if (data.analysis.healthScore >= 80) {
+      if (analysis.healthScore >= 80) {
         confetti({
           particleCount: 80,
           spread: 70,

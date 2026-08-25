@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useFinancial } from '../../context/FinancialContext';
 import { formatRupiah } from '../../utils/formatters';
+import { chatFinancialWithAI } from '../../utils/aiService';
 import {
   X,
   Send,
@@ -38,14 +39,8 @@ export const AIChatDrawer: React.FC = () => {
     profile,
   } = useFinancial();
 
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      role: 'assistant',
-      content: `Halo! Saya Asisten Cerdas Brankas Kerajaan. Ada yang ingin Anda tanyakan tentang anggaran, pengeluaran pasangan & anak, atau tips keuangan siklus ini?`,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    },
-  ]);
   const [inputMessage, setInputMessage] = useState('');
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -61,12 +56,24 @@ export const AIChatDrawer: React.FC = () => {
   };
 
   useEffect(() => {
-    if (isChatOpen) {
-      scrollToBottom();
-    }
-  }, [messages, isChatOpen]);
+    scrollToBottom();
+  }, [messages, isLoading]);
 
-  const handleSendMessage = async (textToSend?: string) => {
+  // Initial welcome message
+  useEffect(() => {
+    if (messages.length === 0) {
+      setMessages([
+        {
+          role: 'assistant',
+          content: `Halo! Saya Asisten Keuangan Keluarga Anda 👑. Anda bisa menanyakan apa saja tentang kondisi finansial, anggaran belanja, tips berhemat, atau simulasi pengeluaran. Ada yang bisa saya bantu hari ini?`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+      ]);
+    }
+  }, []);
+
+  const handleSendMessage = async (textToSend?: string, e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     const text = (textToSend || inputMessage).trim();
     if (!text || isLoading) return;
 
@@ -87,39 +94,30 @@ export const AIChatDrawer: React.FC = () => {
         text: m.content,
       }));
 
-      const response = await fetch('/api/gemini/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: text,
-          history,
-          financialData: {
-            cycle: activeCycle,
-            income: cycleIncome,
-            expense: cycleExpense,
-            netSavings: cycleNetSavings,
-            budgetThresholds,
-            unpaidBillsTotal,
-            dailyAverage: dailyExpenseAverage,
-            forecastExpense: forecastEndCycleExpense,
-            categories,
-            wallets,
-            banks,
-            bills,
-            recentTransactions: transactions.slice(0, 20),
-            profile,
-          },
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok || !data.success) {
-        throw new Error(data.error || 'Gagal berkomunikasi dengan AI');
-      }
+      const replyText = await chatFinancialWithAI(
+        text,
+        history,
+        {
+          cycle: activeCycle,
+          income: cycleIncome,
+          expense: cycleExpense,
+          netSavings: cycleNetSavings,
+          budgetThresholds,
+          unpaidBillsTotal,
+          dailyAverage: dailyExpenseAverage,
+          forecastExpense: forecastEndCycleExpense,
+          categories,
+          wallets,
+          banks,
+          bills,
+          recentTransactions: transactions.slice(0, 20),
+          profile,
+        }
+      );
 
       const botMsg: ChatMessage = {
         role: 'assistant',
-        content: data.reply,
+        content: replyText,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
 
@@ -130,7 +128,7 @@ export const AIChatDrawer: React.FC = () => {
         ...prev,
         {
           role: 'assistant',
-          content: 'Maaf, saya mengalami kendala saat memproses permintaan Anda. Silakan coba lagi sebentar lagi.',
+          content: `⚠️ Maaf, ${err.message || 'terjadi kendala saat menghubungi AI. Silakan coba lagi.'}`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ]);

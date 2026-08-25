@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useFinancial } from '../../context/FinancialContext';
 import { formatRupiah, formatShortRupiah } from '../../utils/formatters';
 import { compressImageFile } from '../../utils/imageCompressor';
+import { scanReceiptWithAI } from '../../utils/aiService';
 import {
   X,
   Camera,
@@ -273,23 +274,7 @@ export const ReceiptScannerModal: React.FC = () => {
       setErrorMessage('');
 
       const existingCatNames = expenseCategories.map((c) => c.name);
-
-      const response = await fetch('/api/gemini/scan-receipt', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageBase64: base64Image,
-          existingCategories: existingCatNames,
-        }),
-      });
-
-      const resData = await response.json();
-
-      if (!response.ok || !resData.success) {
-        throw new Error(resData.error || 'Gagal membaca struk dengan AI');
-      }
-
-      const receiptData = resData.data || resData.receiptData || {};
+      const receiptData = await scanReceiptWithAI(base64Image, existingCatNames);
 
       const detectedMerchant =
         receiptData.merchant ||

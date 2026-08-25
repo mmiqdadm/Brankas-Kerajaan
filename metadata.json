@@ -1,0 +1,6 @@
+{
+  "name": "Brankas Kerajaan",
+  "description": "Aplikasi manajemen keuangan rumah tangga modern: pencatatan, analitik tren, scan nota AI, kantong belanja, pos bank, pengingat tagihan, dan sinkronisasi realtime.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

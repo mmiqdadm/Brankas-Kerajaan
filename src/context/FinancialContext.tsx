@@ -1,0 +1,1181 @@
+import React, { createContext, useContext, useState, useEffect, useMemo, useRef, ReactNode } from 'react';
+import {
+  Transaction,
+  Category,
+  Wallet,
+  BankAccount,
+  RecurringBill,
+  FinancialCycleConfig,
+  BudgetThresholds,
+  HouseholdProfile,
+  AISummaryResult,
+  ChatMessage,
+  FilterOptions,
+  CyclePeriod,
+} from '../types';
+import {
+  DEFAULT_CATEGORIES,
+  DEFAULT_BANKS,
+  DEFAULT_WALLETS,
+  DEFAULT_RECURRING_BILLS,
+  DEFAULT_CYCLE_CONFIG,
+  DEFAULT_BUDGET_THRESHOLDS,
+  DEFAULT_PROFILE,
+  generateInitialTransactions,
+} from '../utils/mockInitialData';
+import { calculateCyclePeriod, toDateInputValue } from '../utils/formatters';
+
+interface FinancialContextType {
+  // Core Data
+  transactions: Transaction[];
+  categories: Category[];
+  wallets: Wallet[];
+  banks: BankAccount[];
+  bills: RecurringBill[];
+  cycleConfig: FinancialCycleConfig;
+  budgetThresholds: BudgetThresholds;
+  profile: HouseholdProfile;
+  aiSummary: AISummaryResult | null;
+  chatMessages: ChatMessage[];
+  filterOptions: FilterOptions;
+  isDarkMode: boolean;
+  isLocked: boolean;
+  activeCycle: CyclePeriod;
+
+  // Modals & UI state
+  isAddTxModalOpen: boolean;
+  isTransferModalOpen: boolean;
+  isReceiptModalOpen: boolean;
+  isAIModalOpen: boolean;
+  isChatOpen: boolean;
+  isSettingsOpen: boolean;
+  editingTransaction: Transaction | null;
+  selectedReceiptScanData: any | null;
+
+  // Actions - Core Modals
+  setIsAddTxModalOpen: (open: boolean) => void;
+  setIsTransferModalOpen: (open: boolean) => void;
+  setIsReceiptModalOpen: (open: boolean) => void;
+  setIsAIModalOpen: (open: boolean) => void;
+  setIsChatOpen: (open: boolean) => void;
+  setIsSettingsOpen: (open: boolean) => void;
+  setEditingTransaction: (tx: Transaction | null) => void;
+  setSelectedReceiptScanData: (data: any | null) => void;
+  toggleDarkMode: () => void;
+  togglePrivacyMode: () => void;
+  unlockApp: (pin: string) => boolean;
+  lockApp: () => void;
+
+  // Actions - CRUD
+  addTransaction: (tx: Omit<Transaction, 'id' | 'createdAt'>) => { success: boolean; error?: string };
+  addMultipleTransactions: (txList: Array<Omit<Transaction, 'id' | 'createdAt'>>) => { success: boolean; count: number; error?: string };
+  updateTransaction: (id: string, updated: Partial<Transaction>) => { success: boolean; error?: string };
+  deleteTransaction: (id: string) => void;
+
+  addWallet: (wallet: Omit<Wallet, 'id' | 'balance'>, initialBalance?: number) => void;
+  updateWallet: (id: string, updated: Partial<Wallet>) => void;
+  deleteWallet: (id: string) => void;
+
+  addBankAccount: (bank: Omit<BankAccount, 'id' | 'balance'>, initialBalance?: number) => void;
+  updateBankAccount: (id: string, updated: Partial<BankAccount>) => void;
+  deleteBankAccount: (id: string) => void;
+
+  transferFunds: (
+    sourceId: string,
+    sourceType: 'wallet' | 'bank',
+    targetId: string,
+    targetType: 'wallet' | 'bank',
+    amount: number,
+    description: string,
+    payer: string,
+    date?: string
+  ) => { success: boolean; error?: string };
+
+  addCategory: (cat: Omit<Category, 'id'>) => void;
+  updateCategory: (id: string, updated: Partial<Category>) => void;
+  deleteCategory: (id: string) => void;
+
+  addBill: (bill: Omit<RecurringBill, 'id' | 'isPaidThisCycle'>) => void;
+  updateBill: (id: string, updated: Partial<RecurringBill>) => void;
+  deleteBill: (id: string) => void;
+  payBill: (billId: string, walletId: string, customAmount?: number) => { success: boolean; error?: string };
+
+  updateCycleConfig: (config: Partial<FinancialCycleConfig>) => void;
+  updateBudgetThresholds: (thresholds: Partial<BudgetThresholds>) => void;
+  updateProfile: (profile: Partial<HouseholdProfile>) => void;
+  setFilterOptions: React.Dispatch<React.SetStateAction<FilterOptions>>;
+  resetFilters: () => void;
+
+  // AI & Chat
+  setAISummary: (summary: AISummaryResult | null) => void;
+  addChatMessage: (message: Omit<ChatMessage, 'id' | 'timestamp'>) => void;
+  clearChatHistory: () => void;
+
+  // Calculations & Analytics
+  totalNetWorth: number; // Total Banks + Total Wallets
+  totalBankBalance: number;
+  totalWalletBalance: number;
+  cycleIncome: number;
+  cycleExpense: number;
+  cycleNetSavings: number;
+  todayExpense: number;
+  unpaidBillsTotal: number;
+  dailyExpenseAverage: number;
+  forecastEndCycleExpense: number;
+  forecastRemainingBalance: number;
+  filteredTransactions: Transaction[];
+
+  // Cloud Sync
+  syncWithCloud: (isManual?: boolean) => Promise<{ success: boolean; message: string }>;
+  isSyncing: boolean;
+  lastSyncTime: number | null;
+  resetAllData: () => void;
+  clearAllTransactionsAndBalances: () => void;
+}
+
+const FinancialContext = createContext<FinancialContextType | undefined>(undefined);
+
+const LOCAL_STORAGE_KEY = 'mkr_household_finance_live_v1';
+const THEME_STORAGE_KEY = 'mkr_theme_mode';
+
+const initialFilterOptions: FilterOptions = {
+  dateRangeType: 'cycle',
+  type: 'all',
+  categoryIds: [],
+  sourceIds: [],
+  payers: [],
+  searchQuery: '',
+  tags: [],
+};
+
+export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  // 1. Initialize State with safe LocalStorage recovery
+  const [transactions, setTransactions] = useState<Transaction[]>(() => {
+    try {
+      const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_tx`);
+      return saved ? JSON.parse(saved) : generateInitialTransactions();
+    } catch {
+      return generateInitialTransactions();
+    }
+  });
+
+  const [categories, setCategories] = useState<Category[]>(() => {
+    try {
+      const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_cats`);
+      return saved ? JSON.parse(saved) : DEFAULT_CATEGORIES;
+    } catch {
+      return DEFAULT_CATEGORIES;
+    }
+  });
+
+  const [wallets, setWallets] = useState<Wallet[]>(() => {
+    try {
+      const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_wallets`);
+      return saved ? JSON.parse(saved) : DEFAULT_WALLETS;
+    } catch {
+      return DEFAULT_WALLETS;
+    }
+  });
+
+  const [banks, setBanks] = useState<BankAccount[]>(() => {
+    try {
+      const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_banks`);
+      return saved ? JSON.parse(saved) : DEFAULT_BANKS;
+    } catch {
+      return DEFAULT_BANKS;
+    }
+  });
+
+  const [bills, setBills] = useState<RecurringBill[]>(() => {
+    try {
+      const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_bills`);
+      return saved ? JSON.parse(saved) : DEFAULT_RECURRING_BILLS;
+    } catch {
+      return DEFAULT_RECURRING_BILLS;
+    }
+  });
+
+  const [cycleConfig, setCycleConfig] = useState<FinancialCycleConfig>(() => {
+    try {
+      const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_cycle`);
+      return saved ? JSON.parse(saved) : DEFAULT_CYCLE_CONFIG;
+    } catch {
+      return DEFAULT_CYCLE_CONFIG;
+    }
+  });
+
+  const [budgetThresholds, setBudgetThresholds] = useState<BudgetThresholds>(() => {
+    try {
+      const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_thresholds`);
+      return saved ? JSON.parse(saved) : DEFAULT_BUDGET_THRESHOLDS;
+    } catch {
+      return DEFAULT_BUDGET_THRESHOLDS;
+    }
+  });
+
+  const [profile, setProfile] = useState<HouseholdProfile>(() => {
+    try {
+      const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_profile`);
+      return saved ? JSON.parse(saved) : DEFAULT_PROFILE;
+    } catch {
+      return DEFAULT_PROFILE;
+    }
+  });
+
+  const [aiSummary, setAISummary] = useState<AISummaryResult | null>(null);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [filterOptions, setFilterOptions] = useState<FilterOptions>(initialFilterOptions);
+
+  // Dark Mode
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : false; // default light theme for clarity
+    } catch {
+      return false;
+    }
+  });
+
+  // Lock status
+  const [isLocked, setIsLocked] = useState<boolean>(() => {
+    return !!profile.isEncrypted && !!profile.pinCode;
+  });
+
+  // Modals state
+  const [isAddTxModalOpen, setIsAddTxModalOpen] = useState(false);
+  const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
+  const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
+  const [isAIModalOpen, setIsAIModalOpen] = useState(false);
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
+  const [selectedReceiptScanData, setSelectedReceiptScanData] = useState<any | null>(null);
+
+  // Sync state
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [lastSyncTime, setLastSyncTime] = useState<number | null>(profile.syncLastUpdated || null);
+  const isRemoteUpdateRef = useRef(false);
+  const lastKnownSyncTimeRef = useRef<number>(profile.syncLastUpdated || 0);
+  const pushDebounceTimerRef = useRef<any>(null);
+
+  // Synchronize with LocalStorage
+  useEffect(() => {
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_tx`, JSON.stringify(transactions));
+  }, [transactions]);
+
+  useEffect(() => {
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_cats`, JSON.stringify(categories));
+  }, [categories]);
+
+  useEffect(() => {
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_wallets`, JSON.stringify(wallets));
+  }, [wallets]);
+
+  useEffect(() => {
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_banks`, JSON.stringify(banks));
+  }, [banks]);
+
+  useEffect(() => {
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_bills`, JSON.stringify(bills));
+  }, [bills]);
+
+  useEffect(() => {
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_cycle`, JSON.stringify(cycleConfig));
+  }, [cycleConfig]);
+
+  useEffect(() => {
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_thresholds`, JSON.stringify(budgetThresholds));
+  }, [budgetThresholds]);
+
+  useEffect(() => {
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_profile`, JSON.stringify(profile));
+  }, [profile]);
+
+  // AUTO PUSH: Automatically push any change to Cloud Hub when Room Code is set
+  useEffect(() => {
+    if (!profile.syncRoomCode) return;
+
+    if (isRemoteUpdateRef.current) {
+      isRemoteUpdateRef.current = false;
+      return;
+    }
+
+    if (pushDebounceTimerRef.current) {
+      clearTimeout(pushDebounceTimerRef.current);
+    }
+
+    pushDebounceTimerRef.current = setTimeout(async () => {
+      try {
+        const payload = {
+          transactions,
+          categories,
+          wallets,
+          banks,
+          bills,
+          cycleConfig,
+          budgetThresholds,
+          profile: { ...profile, syncLastUpdated: Date.now() },
+        };
+
+        const res = await fetch('/api/sync/push', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            roomCode: profile.syncRoomCode,
+            pinHash: profile.pinCode || '',
+            payload,
+            sender: profile.partner1Name || 'Pengguna',
+          }),
+        });
+
+        const resData = await res.json();
+        if (res.ok && resData.success) {
+          lastKnownSyncTimeRef.current = resData.updatedAt;
+          setLastSyncTime(resData.updatedAt);
+        }
+      } catch (err) {
+        console.warn('Auto sync push error:', err);
+      }
+    }, 600);
+
+    return () => {
+      if (pushDebounceTimerRef.current) {
+        clearTimeout(pushDebounceTimerRef.current);
+      }
+    };
+  }, [
+    transactions,
+    categories,
+    wallets,
+    banks,
+    bills,
+    cycleConfig,
+    budgetThresholds,
+    profile.syncRoomCode,
+    profile.pinCode,
+    profile.partner1Name,
+    profile.partner2Name,
+    profile.childName,
+  ]);
+
+  // LIVE BACKGROUND POLLING: Poll cloud room every 3.5s for partner updates
+  useEffect(() => {
+    if (!profile.syncRoomCode) return;
+
+    const pollRemoteData = async () => {
+      try {
+        const roomCode = profile.syncRoomCode;
+        if (!roomCode) return;
+
+        const pinQuery = profile.pinCode ? `?pinHash=${encodeURIComponent(profile.pinCode)}` : '';
+        const res = await fetch(`/api/sync/pull/${encodeURIComponent(roomCode)}${pinQuery}`);
+        if (!res.ok) return;
+
+        const result = await res.json();
+        if (result.success && result.data && result.updatedAt) {
+          const remoteTime = Number(result.updatedAt);
+          const currentLocalTime = lastKnownSyncTimeRef.current || 0;
+
+          // If remote data is newer than what we have locally, apply it instantly!
+          if (remoteTime > currentLocalTime) {
+            isRemoteUpdateRef.current = true;
+            lastKnownSyncTimeRef.current = remoteTime;
+            setLastSyncTime(remoteTime);
+
+            const d = result.data;
+            if (d.transactions) setTransactions(d.transactions);
+            if (d.categories) setCategories(d.categories);
+            if (d.wallets) setWallets(d.wallets);
+            if (d.banks) setBanks(d.banks);
+            if (d.bills) setBills(d.bills);
+            if (d.cycleConfig) setCycleConfig(d.cycleConfig);
+            if (d.budgetThresholds) setBudgetThresholds(d.budgetThresholds);
+            if (d.profile) {
+              setProfile((prev) => ({
+                ...prev,
+                ...d.profile,
+                syncLastUpdated: remoteTime,
+              }));
+            }
+          }
+        }
+      } catch (err) {
+        // Silent catch for background live sync polling
+      }
+    };
+
+    // Immediate poll when mounted or room code changes
+    pollRemoteData();
+
+    // Periodic polling every 3.5 seconds
+    const interval = setInterval(pollRemoteData, 3500);
+
+    // Also poll immediately when tab gains focus
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        pollRemoteData();
+      }
+    };
+    window.addEventListener('focus', pollRemoteData);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', pollRemoteData);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [profile.syncRoomCode, profile.pinCode]);
+
+  useEffect(() => {
+    localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(isDarkMode));
+    if (isDarkMode) {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+  }, [isDarkMode]);
+
+  // Active Cycle Period
+  const activeCycle = useMemo(() => {
+    return calculateCyclePeriod(cycleConfig.startDay, new Date());
+  }, [cycleConfig.startDay]);
+
+  // Compute Total Balances
+  const totalBankBalance = useMemo(() => {
+    return banks.reduce((sum, b) => sum + b.balance, 0);
+  }, [banks]);
+
+  const totalWalletBalance = useMemo(() => {
+    return wallets.reduce((sum, w) => sum + (w.isArchived ? 0 : w.balance), 0);
+  }, [wallets]);
+
+  const totalNetWorth = useMemo(() => {
+    return totalBankBalance + totalWalletBalance;
+  }, [totalBankBalance, totalWalletBalance]);
+
+  // Current Cycle Transactions & Totals
+  const cycleTransactions = useMemo(() => {
+    return transactions.filter(
+      (tx) => tx.date >= activeCycle.startDate && tx.date <= activeCycle.endDate
+    );
+  }, [transactions, activeCycle]);
+
+  const cycleIncome = useMemo(() => {
+    return cycleTransactions
+      .filter((t) => t.type === 'income')
+      .reduce((sum, t) => sum + t.amount, 0);
+  }, [cycleTransactions]);
+
+  const cycleExpense = useMemo(() => {
+    return cycleTransactions
+      .filter((t) => t.type === 'expense')
+      .reduce((sum, t) => sum + t.amount, 0);
+  }, [cycleTransactions]);
+
+  const cycleNetSavings = useMemo(() => {
+    return cycleIncome - cycleExpense;
+  }, [cycleIncome, cycleExpense]);
+
+  const todayStr = useMemo(() => toDateInputValue(new Date()), []);
+
+  const todayExpense = useMemo(() => {
+    return transactions
+      .filter((t) => t.type === 'expense' && t.date === todayStr)
+      .reduce((sum, t) => sum + t.amount, 0);
+  }, [transactions, todayStr]);
+
+  const unpaidBillsTotal = useMemo(() => {
+    return bills
+      .filter((b) => !b.isPaidThisCycle)
+      .reduce((sum, b) => sum + b.amount, 0);
+  }, [bills]);
+
+  // Dynamic Forecasting
+  const dailyExpenseAverage = useMemo(() => {
+    if (activeCycle.daysElapsed <= 0) return 0;
+    return cycleExpense / activeCycle.daysElapsed;
+  }, [cycleExpense, activeCycle.daysElapsed]);
+
+  const forecastEndCycleExpense = useMemo(() => {
+    // Current spend + (avg daily * remaining days) + remaining unpaid fixed bills
+    const estimatedVariableSpend = dailyExpenseAverage * activeCycle.daysRemaining;
+    return Math.round(cycleExpense + estimatedVariableSpend + unpaidBillsTotal);
+  }, [cycleExpense, dailyExpenseAverage, activeCycle.daysRemaining, unpaidBillsTotal]);
+
+  const forecastRemainingBalance = useMemo(() => {
+    return cycleIncome - forecastEndCycleExpense;
+  }, [cycleIncome, forecastEndCycleExpense]);
+
+  // Filtered Transactions
+  const filteredTransactions = useMemo(() => {
+    return transactions.filter((tx) => {
+      // 1. Date Range
+      if (filterOptions.dateRangeType === 'cycle') {
+        if (tx.date < activeCycle.startDate || tx.date > activeCycle.endDate) return false;
+      } else if (filterOptions.dateRangeType === 'this_month') {
+        const now = new Date();
+        const start = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+        const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+        const end = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${lastDay}`;
+        if (tx.date < start || tx.date > end) return false;
+      } else if (filterOptions.dateRangeType === 'last_month') {
+        const now = new Date();
+        const prevMonth = now.getMonth() === 0 ? 11 : now.getMonth() - 1;
+        const prevYear = now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
+        const start = `${prevYear}-${String(prevMonth + 1).padStart(2, '0')}-01`;
+        const lastDay = new Date(prevYear, prevMonth + 1, 0).getDate();
+        const end = `${prevYear}-${String(prevMonth + 1).padStart(2, '0')}-${lastDay}`;
+        if (tx.date < start || tx.date > end) return false;
+      } else if (filterOptions.dateRangeType === 'custom') {
+        if (filterOptions.startDate && tx.date < filterOptions.startDate) return false;
+        if (filterOptions.endDate && tx.date > filterOptions.endDate) return false;
+      }
+
+      // 2. Type
+      if (filterOptions.type && filterOptions.type !== 'all') {
+        if (tx.type !== filterOptions.type) return false;
+      }
+
+      // 3. Categories
+      if (filterOptions.categoryIds.length > 0) {
+        if (!filterOptions.categoryIds.includes(tx.categoryId)) return false;
+      }
+
+      // 4. Source (Wallet or Bank)
+      if (filterOptions.sourceIds.length > 0) {
+        if (!filterOptions.sourceIds.includes(tx.sourceId) && (!tx.targetId || !filterOptions.sourceIds.includes(tx.targetId))) {
+          return false;
+        }
+      }
+
+      // 5. Payers
+      if (filterOptions.payers.length > 0) {
+        if (!filterOptions.payers.includes(tx.payer)) return false;
+      }
+
+      // 6. Min/Max Amount
+      if (filterOptions.minAmount !== undefined && tx.amount < filterOptions.minAmount) return false;
+      if (filterOptions.maxAmount !== undefined && tx.amount > filterOptions.maxAmount) return false;
+
+      // 7. Search keyword
+      if (filterOptions.searchQuery) {
+        const q = filterOptions.searchQuery.toLowerCase();
+        const descMatch = tx.description.toLowerCase().includes(q);
+        const tagMatch = tx.tags?.some((t) => t.toLowerCase().includes(q));
+        const cat = categories.find((c) => c.id === tx.categoryId);
+        const catMatch = cat?.name.toLowerCase().includes(q);
+        if (!descMatch && !tagMatch && !catMatch) return false;
+      }
+
+      return true;
+    }).sort((a, b) => {
+      // Sort by date desc, then createdAt desc
+      if (b.date !== a.date) return b.date.localeCompare(a.date);
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
+  }, [transactions, filterOptions, activeCycle, categories]);
+
+  // Actions
+  const toggleDarkMode = () => setIsDarkMode((prev) => !prev);
+
+  const togglePrivacyMode = () => {
+    setProfile((prev) => ({ ...prev, privacyMode: !prev.privacyMode }));
+  };
+
+  const unlockApp = (pin: string): boolean => {
+    if (!profile.pinCode || profile.pinCode === pin) {
+      setIsLocked(false);
+      return true;
+    }
+    return false;
+  };
+
+  const lockApp = () => {
+    if (profile.isEncrypted && profile.pinCode) {
+      setIsLocked(true);
+    }
+  };
+
+  const resetFilters = () => {
+    setFilterOptions(initialFilterOptions);
+  };
+
+  // Add Transaction with validation and account balance updates
+  const addTransaction = (txData: Omit<Transaction, 'id' | 'createdAt'>): { success: boolean; error?: string } => {
+    // Validation: Bank account cannot be used for expense
+    if (txData.type === 'expense' && txData.sourceType === 'bank') {
+      return {
+        success: false,
+        error: 'Rekening Bank khusus untuk pemasukan dan transfer ke kantong. Silakan pilih Kantong/Dompet sebagai sumber pengeluaran.',
+      };
+    }
+
+    const newTx: Transaction = {
+      ...txData,
+      id: `tx_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+      createdAt: Date.now(),
+    };
+
+    // Update balances
+    if (newTx.type === 'expense') {
+      setWallets((prev) =>
+        prev.map((w) => (w.id === newTx.sourceId ? { ...w, balance: w.balance - newTx.amount } : w))
+      );
+    } else if (newTx.type === 'income') {
+      if (newTx.sourceType === 'bank') {
+        setBanks((prev) =>
+          prev.map((b) => (b.id === newTx.sourceId ? { ...b, balance: b.balance + newTx.amount } : b))
+        );
+      } else {
+        setWallets((prev) =>
+          prev.map((w) => (w.id === newTx.sourceId ? { ...w, balance: w.balance + newTx.amount } : w))
+        );
+      }
+    }
+
+    setTransactions((prev) => [newTx, ...prev]);
+    return { success: true };
+  };
+
+  // Add Multiple Transactions in batch (e.g. from receipt split items)
+  const addMultipleTransactions = (
+    txList: Array<Omit<Transaction, 'id' | 'createdAt'>>
+  ): { success: boolean; count: number; error?: string } => {
+    if (!txList || txList.length === 0) {
+      return { success: false, count: 0, error: 'Tidak ada transaksi untuk disimpan' };
+    }
+
+    // Validate bank restrictions for expenses
+    for (const txData of txList) {
+      if (txData.type === 'expense' && txData.sourceType === 'bank') {
+        return {
+          success: false,
+          count: 0,
+          error: 'Rekening Bank khusus untuk pemasukan dan transfer ke kantong. Silakan pilih Kantong/Dompet sebagai sumber pengeluaran.',
+        };
+      }
+    }
+
+    const timestamp = Date.now();
+    const createdTxs: Transaction[] = txList.map((txData, index) => ({
+      ...txData,
+      id: `tx_${timestamp}_${index}_${Math.random().toString(36).substr(2, 4)}`,
+      createdAt: timestamp + index,
+    }));
+
+    // Aggregate wallet balance deductions/additions
+    const walletDeltaMap: Record<string, number> = {};
+    const bankDeltaMap: Record<string, number> = {};
+
+    for (const tx of createdTxs) {
+      if (tx.type === 'expense') {
+        walletDeltaMap[tx.sourceId] = (walletDeltaMap[tx.sourceId] || 0) - tx.amount;
+      } else if (tx.type === 'income') {
+        if (tx.sourceType === 'bank') {
+          bankDeltaMap[tx.sourceId] = (bankDeltaMap[tx.sourceId] || 0) + tx.amount;
+        } else {
+          walletDeltaMap[tx.sourceId] = (walletDeltaMap[tx.sourceId] || 0) + tx.amount;
+        }
+      }
+    }
+
+    // Apply wallet deltas
+    setWallets((prev) =>
+      prev.map((w) => {
+        const delta = walletDeltaMap[w.id];
+        return delta !== undefined ? { ...w, balance: w.balance + delta } : w;
+      })
+    );
+
+    // Apply bank deltas if any
+    setBanks((prev) =>
+      prev.map((b) => {
+        const delta = bankDeltaMap[b.id];
+        return delta !== undefined ? { ...b, balance: b.balance + delta } : b;
+      })
+    );
+
+    // Prepend all new transactions
+    setTransactions((prev) => [...createdTxs, ...prev]);
+
+    return { success: true, count: createdTxs.length };
+  };
+
+  const updateTransaction = (id: string, updated: Partial<Transaction>): { success: boolean; error?: string } => {
+    const existing = transactions.find((t) => t.id === id);
+    if (!existing) return { success: false, error: 'Transaksi tidak ditemukan' };
+
+    // Revert old transaction effect on balances
+    if (existing.type === 'expense') {
+      setWallets((prev) =>
+        prev.map((w) => (w.id === existing.sourceId ? { ...w, balance: w.balance + existing.amount } : w))
+      );
+    } else if (existing.type === 'income') {
+      if (existing.sourceType === 'bank') {
+        setBanks((prev) =>
+          prev.map((b) => (b.id === existing.sourceId ? { ...b, balance: b.balance - existing.amount } : b))
+        );
+      } else {
+        setWallets((prev) =>
+          prev.map((w) => (w.id === existing.sourceId ? { ...w, balance: w.balance - existing.amount } : w))
+        );
+      }
+    } else if (existing.type === 'transfer') {
+      // Revert transfer
+      if (existing.sourceType === 'bank') {
+        setBanks((prev) => prev.map((b) => (b.id === existing.sourceId ? { ...b, balance: b.balance + existing.amount } : b)));
+      } else {
+        setWallets((prev) => prev.map((w) => (w.id === existing.sourceId ? { ...w, balance: w.balance + existing.amount } : w)));
+      }
+      if (existing.targetType === 'bank') {
+        setBanks((prev) => prev.map((b) => (b.id === existing.targetId ? { ...b, balance: b.balance - existing.amount } : b)));
+      } else {
+        setWallets((prev) => prev.map((w) => (w.id === existing.targetId ? { ...w, balance: w.balance - existing.amount } : w)));
+      }
+    }
+
+    const merged: Transaction = { ...existing, ...updated, updatedAt: Date.now() };
+
+    // Apply new effect on balances
+    if (merged.type === 'expense') {
+      setWallets((prev) =>
+        prev.map((w) => (w.id === merged.sourceId ? { ...w, balance: w.balance - merged.amount } : w))
+      );
+    } else if (merged.type === 'income') {
+      if (merged.sourceType === 'bank') {
+        setBanks((prev) =>
+          prev.map((b) => (b.id === merged.sourceId ? { ...b, balance: b.balance + merged.amount } : b))
+        );
+      } else {
+        setWallets((prev) =>
+          prev.map((w) => (w.id === merged.sourceId ? { ...w, balance: w.balance + merged.amount } : w))
+        );
+      }
+    } else if (merged.type === 'transfer') {
+      if (merged.sourceType === 'bank') {
+        setBanks((prev) => prev.map((b) => (b.id === merged.sourceId ? { ...b, balance: b.balance - merged.amount } : b)));
+      } else {
+        setWallets((prev) => prev.map((w) => (w.id === merged.sourceId ? { ...w, balance: w.balance - merged.amount } : w)));
+      }
+      if (merged.targetType === 'bank') {
+        setBanks((prev) => prev.map((b) => (b.id === merged.targetId ? { ...b, balance: b.balance + merged.amount } : b)));
+      } else {
+        setWallets((prev) => prev.map((w) => (w.id === merged.targetId ? { ...w, balance: w.balance + merged.amount } : w)));
+      }
+    }
+
+    setTransactions((prev) => prev.map((t) => (t.id === id ? merged : t)));
+    return { success: true };
+  };
+
+  const deleteTransaction = (id: string) => {
+    const existing = transactions.find((t) => t.id === id);
+    if (!existing) return;
+
+    // Revert balance
+    if (existing.type === 'expense') {
+      setWallets((prev) =>
+        prev.map((w) => (w.id === existing.sourceId ? { ...w, balance: w.balance + existing.amount } : w))
+      );
+    } else if (existing.type === 'income') {
+      if (existing.sourceType === 'bank') {
+        setBanks((prev) =>
+          prev.map((b) => (b.id === existing.sourceId ? { ...b, balance: b.balance - existing.amount } : b))
+        );
+      } else {
+        setWallets((prev) =>
+          prev.map((w) => (w.id === existing.sourceId ? { ...w, balance: w.balance - existing.amount } : w))
+        );
+      }
+    } else if (existing.type === 'transfer') {
+      if (existing.sourceType === 'bank') {
+        setBanks((prev) => prev.map((b) => (b.id === existing.sourceId ? { ...b, balance: b.balance + existing.amount } : b)));
+      } else {
+        setWallets((prev) => prev.map((w) => (w.id === existing.sourceId ? { ...w, balance: w.balance + existing.amount } : w)));
+      }
+      if (existing.targetType === 'bank') {
+        setBanks((prev) => prev.map((b) => (b.id === existing.targetId ? { ...b, balance: b.balance - existing.amount } : b)));
+      } else {
+        setWallets((prev) => prev.map((w) => (w.id === existing.targetId ? { ...w, balance: w.balance - existing.amount } : w)));
+      }
+    }
+
+    setTransactions((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  // Transfer funds
+  const transferFunds = (
+    sourceId: string,
+    sourceType: 'wallet' | 'bank',
+    targetId: string,
+    targetType: 'wallet' | 'bank',
+    amount: number,
+    description: string,
+    payer: string,
+    date?: string
+  ): { success: boolean; error?: string } => {
+    if (sourceId === targetId && sourceType === targetType) {
+      return { success: false, error: 'Sumber dan tujuan transfer tidak boleh sama' };
+    }
+    if (amount <= 0) {
+      return { success: false, error: 'Nominal transfer harus lebih dari 0' };
+    }
+
+    // Deduct source
+    if (sourceType === 'bank') {
+      const bank = banks.find((b) => b.id === sourceId);
+      if (!bank || bank.balance < amount) {
+        return { success: false, error: `Saldo rekening bank ${bank?.name || ''} tidak mencukupi` };
+      }
+      setBanks((prev) => prev.map((b) => (b.id === sourceId ? { ...b, balance: b.balance - amount } : b)));
+    } else {
+      const wallet = wallets.find((w) => w.id === sourceId);
+      if (!wallet || wallet.balance < amount) {
+        return { success: false, error: `Saldo kantong ${wallet?.name || ''} tidak mencukupi` };
+      }
+      setWallets((prev) => prev.map((w) => (w.id === sourceId ? { ...w, balance: w.balance - amount } : w)));
+    }
+
+    // Add target
+    if (targetType === 'bank') {
+      setBanks((prev) => prev.map((b) => (b.id === targetId ? { ...b, balance: b.balance + amount } : b)));
+    } else {
+      setWallets((prev) => prev.map((w) => (w.id === targetId ? { ...w, balance: w.balance + amount } : w)));
+    }
+
+    // Record transfer transaction
+    const newTx: Transaction = {
+      id: `tx_tf_${Date.now()}`,
+      type: 'transfer',
+      amount,
+      date: date || toDateInputValue(new Date()),
+      time: new Date().toTimeString().slice(0, 5),
+      categoryId: '',
+      sourceId,
+      sourceType,
+      targetId,
+      targetType,
+      description: description || 'Transfer Dana',
+      payer,
+      tags: ['Transfer'],
+      createdAt: Date.now(),
+    };
+
+    setTransactions((prev) => [newTx, ...prev]);
+    return { success: true };
+  };
+
+  // Wallets CRUD
+  const addWallet = (walletData: Omit<Wallet, 'id' | 'balance'>, initialBalance: number = 0) => {
+    const newWallet: Wallet = {
+      ...walletData,
+      id: `wallet_${Date.now()}`,
+      balance: initialBalance,
+    };
+    setWallets((prev) => [...prev, newWallet]);
+  };
+
+  const updateWallet = (id: string, updated: Partial<Wallet>) => {
+    setWallets((prev) => prev.map((w) => (w.id === id ? { ...w, ...updated } : w)));
+  };
+
+  const deleteWallet = (id: string) => {
+    setWallets((prev) => prev.filter((w) => w.id !== id));
+  };
+
+  // Bank Accounts CRUD
+  const addBankAccount = (bankData: Omit<BankAccount, 'id' | 'balance'>, initialBalance: number = 0) => {
+    const newBank: BankAccount = {
+      ...bankData,
+      id: `bank_${Date.now()}`,
+      balance: initialBalance,
+    };
+    setBanks((prev) => [...prev, newBank]);
+  };
+
+  const updateBankAccount = (id: string, updated: Partial<BankAccount>) => {
+    setBanks((prev) => prev.map((b) => (b.id === id ? { ...b, ...updated } : b)));
+  };
+
+  const deleteBankAccount = (id: string) => {
+    setBanks((prev) => prev.filter((b) => b.id !== id));
+  };
+
+  // Categories CRUD
+  const addCategory = (catData: Omit<Category, 'id'>) => {
+    const newCat: Category = {
+      ...catData,
+      id: `cat_custom_${Date.now()}`,
+    };
+    setCategories((prev) => [...prev, newCat]);
+  };
+
+  const updateCategory = (id: string, updated: Partial<Category>) => {
+    setCategories((prev) => prev.map((c) => (c.id === id ? { ...c, ...updated } : c)));
+  };
+
+  const deleteCategory = (id: string) => {
+    setCategories((prev) => prev.filter((c) => c.id !== id));
+  };
+
+  // Recurring Bills CRUD & Payment
+  const addBill = (billData: Omit<RecurringBill, 'id' | 'isPaidThisCycle'>) => {
+    const newBill: RecurringBill = {
+      ...billData,
+      id: `bill_${Date.now()}`,
+      isPaidThisCycle: false,
+    };
+    setBills((prev) => [...prev, newBill]);
+  };
+
+  const updateBill = (id: string, updated: Partial<RecurringBill>) => {
+    setBills((prev) => prev.map((b) => (b.id === id ? { ...b, ...updated } : b)));
+  };
+
+  const deleteBill = (id: string) => {
+    setBills((prev) => prev.filter((b) => b.id !== id));
+  };
+
+  const payBill = (billId: string, walletId: string, customAmount?: number): { success: boolean; error?: string } => {
+    const bill = bills.find((b) => b.id === billId);
+    if (!bill) return { success: false, error: 'Tagihan tidak ditemukan' };
+
+    const wallet = wallets.find((w) => w.id === walletId);
+    if (!wallet) return { success: false, error: 'Kantong pembayar tidak ditemukan' };
+
+    const paymentAmount = customAmount !== undefined ? customAmount : bill.amount;
+    if (wallet.balance < paymentAmount) {
+      return { success: false, error: `Saldo kantong ${wallet.name} tidak cukup untuk bayar tagihan` };
+    }
+
+    // Log expense transaction
+    const txResult = addTransaction({
+      type: 'expense',
+      amount: paymentAmount,
+      date: toDateInputValue(new Date()),
+      time: new Date().toTimeString().slice(0, 5),
+      categoryId: bill.categoryId,
+      sourceId: walletId,
+      sourceType: 'wallet',
+      description: `Bayar Tagihan: ${bill.name}`,
+      payer: bill.payer || 'Bersama',
+      tags: ['TagihanBulanan', bill.name],
+    });
+
+    if (!txResult.success) return txResult;
+
+    // Mark bill as paid this cycle
+    setBills((prev) =>
+      prev.map((b) =>
+        b.id === billId
+          ? {
+              ...b,
+              isPaidThisCycle: true,
+              lastPaidDate: toDateInputValue(new Date()),
+            }
+          : b
+      )
+    );
+
+    return { success: true };
+  };
+
+  // Other Settings
+  const updateCycleConfig = (config: Partial<FinancialCycleConfig>) => {
+    setCycleConfig((prev) => ({ ...prev, ...config }));
+  };
+
+  const updateBudgetThresholds = (thresholds: Partial<BudgetThresholds>) => {
+    setBudgetThresholds((prev) => ({ ...prev, ...thresholds }));
+  };
+
+  const updateProfile = (prof: Partial<HouseholdProfile>) => {
+    setProfile((prev) => ({ ...prev, ...prof }));
+  };
+
+  // Chat
+  const addChatMessage = (msg: Omit<ChatMessage, 'id' | 'timestamp'>) => {
+    const newMsg: ChatMessage = {
+      ...msg,
+      id: `msg_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+      timestamp: Date.now(),
+    };
+    setChatMessages((prev) => [...prev, newMsg]);
+  };
+
+  const clearChatHistory = () => {
+    setChatMessages([]);
+  };
+
+  // Cloud Sync
+  const syncWithCloud = async (isManual: boolean = false): Promise<{ success: boolean; message: string }> => {
+    if (!profile.syncRoomCode) {
+      return { success: false, message: 'Kode Ruangan Sinkronisasi belum diatur di Pengaturan' };
+    }
+
+    try {
+      setIsSyncing(true);
+
+      const payload = {
+        transactions,
+        categories,
+        wallets,
+        banks,
+        bills,
+        cycleConfig,
+        budgetThresholds,
+        profile: { ...profile, syncLastUpdated: Date.now() },
+      };
+
+      const res = await fetch('/api/sync/push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomCode: profile.syncRoomCode,
+          pinHash: profile.pinCode || '',
+          payload,
+          sender: profile.partner1Name || 'Pengguna',
+        }),
+      });
+
+      const resData = await res.json();
+      if (res.ok && resData.success) {
+        setLastSyncTime(resData.updatedAt);
+        setProfile((prev) => ({ ...prev, syncLastUpdated: resData.updatedAt }));
+        return { success: true, message: isManual ? 'Sinkronisasi berhasil! Data tersimpan di Cloud Bersama.' : 'Tersinkronisasi otomatis.' };
+      } else {
+        return { success: false, message: resData.error || 'Gagal sinkronisasi' };
+      }
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Koneksi gagal' };
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  // Reset all data to factory defaults
+  const resetAllData = () => {
+    setTransactions(generateInitialTransactions());
+    setCategories(DEFAULT_CATEGORIES);
+    setWallets(DEFAULT_WALLETS);
+    setBanks(DEFAULT_BANKS);
+    setBills(DEFAULT_RECURRING_BILLS);
+    setCycleConfig(DEFAULT_CYCLE_CONFIG);
+    setBudgetThresholds(DEFAULT_BUDGET_THRESHOLDS);
+    setProfile(DEFAULT_PROFILE);
+    setChatMessages([]);
+    setAISummary(null);
+  };
+
+  // Clear all transactions and zero all bank/wallet balances for real-life usage
+  const clearAllTransactionsAndBalances = () => {
+    setTransactions([]);
+    setWallets((prev) => prev.map((w) => ({ ...w, balance: 0 })));
+    setBanks((prev) => prev.map((b) => ({ ...b, balance: 0 })));
+    setBills((prev) => prev.map((b) => ({ ...b, isPaidThisCycle: false, lastPaidDate: undefined })));
+    setChatMessages([]);
+    setAISummary(null);
+  };
+
+  const value: FinancialContextType = {
+    transactions,
+    categories,
+    wallets,
+    banks,
+    bills,
+    cycleConfig,
+    budgetThresholds,
+    profile,
+    aiSummary,
+    chatMessages,
+    filterOptions,
+    isDarkMode,
+    isLocked,
+    activeCycle,
+
+    isAddTxModalOpen,
+    isTransferModalOpen,
+    isReceiptModalOpen,
+    isAIModalOpen,
+    isChatOpen,
+    isSettingsOpen,
+    editingTransaction,
+    selectedReceiptScanData,
+
+    setIsAddTxModalOpen,
+    setIsTransferModalOpen,
+    setIsReceiptModalOpen,
+    setIsAIModalOpen,
+    setIsChatOpen,
+    setIsSettingsOpen,
+    setEditingTransaction,
+    setSelectedReceiptScanData,
+    toggleDarkMode,
+    togglePrivacyMode,
+    unlockApp,
+    lockApp,
+
+    addTransaction,
+    addMultipleTransactions,
+    updateTransaction,
+    deleteTransaction,
+
+    addWallet,
+    updateWallet,
+    deleteWallet,
+
+    addBankAccount,
+    updateBankAccount,
+    deleteBankAccount,
+
+    transferFunds,
+
+    addCategory,
+    updateCategory,
+    deleteCategory,
+
+    addBill,
+    updateBill,
+    deleteBill,
+    payBill,
+
+    updateCycleConfig,
+    updateBudgetThresholds,
+    updateProfile,
+    setFilterOptions,
+    resetFilters,
+
+    setAISummary,
+    addChatMessage,
+    clearChatHistory,
+
+    totalNetWorth,
+    totalBankBalance,
+    totalWalletBalance,
+    cycleIncome,
+    cycleExpense,
+    cycleNetSavings,
+    todayExpense,
+    unpaidBillsTotal,
+    dailyExpenseAverage,
+    forecastEndCycleExpense,
+    forecastRemainingBalance,
+    filteredTransactions,
+
+    syncWithCloud,
+    isSyncing,
+    lastSyncTime,
+    resetAllData,
+    clearAllTransactionsAndBalances,
+  };
+
+  return <FinancialContext.Provider value={value}>{children}</FinancialContext.Provider>;
+};
+
+export const useFinancial = (): FinancialContextType => {
+  const context = useContext(FinancialContext);
+  if (!context) {
+    throw new Error('useFinancial must be used within a FinancialProvider');
+  }
+  return context;
+};

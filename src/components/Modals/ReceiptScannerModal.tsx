@@ -305,11 +305,11 @@ export const ReceiptScannerModal: React.FC = () => {
         const formattedItems: EditableReceiptItem[] = rawItems.map(
           (it: any, index: number) => {
             const itemCatId = matchCategoryId(it.category, it.name);
-            const itemPrice = Number(it.price || it.amount || 0);
+            const itemPrice = typeof it.price === 'number' ? it.price : Number(it.price ?? it.amount ?? 0);
             return {
               id: `item_${Date.now()}_${index}`,
               name: String(it.name || `Item ${index + 1}`).trim(),
-              price: itemPrice > 0 ? itemPrice : '',
+              price: typeof it.price === 'number' ? it.price : (itemPrice >= 0 ? itemPrice : ''),
               qty: Number(it.qty || 1),
               originalPrice: it.originalPrice ? Number(it.originalPrice) : undefined,
               discount: it.discount ? Number(it.discount) : undefined,
@@ -419,8 +419,8 @@ export const ReceiptScannerModal: React.FC = () => {
 
       for (const item of selectedItems) {
         const itemPrice = Number(item.price);
-        if (!itemPrice || itemPrice <= 0) {
-          setErrorMessage(`Nominal untuk item "${item.name || 'Barang'}" harus lebih dari 0.`);
+        if (isNaN(itemPrice) || itemPrice < 0 || item.price === '') {
+          setErrorMessage(`Nominal untuk item "${item.name || 'Barang'}" harus berupa angka valid.`);
           return;
         }
       }
@@ -857,7 +857,7 @@ export const ReceiptScannerModal: React.FC = () => {
                                     <input
                                       type="number"
                                       required={item.selected}
-                                      min="1"
+                                      min="0"
                                       placeholder="0"
                                       value={item.price}
                                       onChange={(e) =>

@@ -2,6 +2,7 @@ import express from "express";
 import path from "path";
 import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
+import { reconcileReceiptData } from "./src/utils/receiptReconciler";
 
 dotenv.config();
 
@@ -81,34 +82,35 @@ app.post("/api/gemini/scan-receipt", async (req, res) => {
     // Clean base64 string
     const cleanBase64 = imageBase64.replace(/^data:image\/[a-z0-9.+_-]+;base64,/, "");
 
-    const promptText = `Anda adalah asisten AI akuntansi rumah tangga Indonesia yang sangat teliti membaca foto struk / nota belanja fisik maupun digital (Alfamart, Indomaret, Superindo, Hypermart, SPBU, PLN, apotek, restoran, warung, toko obat, dsb).
+    const promptText = `Anda adalah asisten AI akuntansi rumah tangga Indonesia yang membaca foto struk / nota belanja fisik maupun digital (Indomaret, Alfamart, Superindo, Hypermart, SPBU, PLN, apotek, restoran, warung, toko obat, dsb).
 
-Tugas Anda: Analisis foto struk/nota ini dan ekstrak informasi toko serta RINCIAN SETIAP ITEM BARANG/JASA yang dibeli secara terpisah dalam format JSON murni.
+Tugas Utama Anda: Analisis foto struk/nota ini dan ekstrak informasi toko serta RINCIAN SETIAP ITEM BARANG/JASA yang dibeli secara terpisah dalam format JSON murni.
 
 Daftar Kategori Pengeluaran yang tersedia di aplikasi:
 ${existingCategories.join(", ") || "Belanja Dapur & Makan, Tagihan & Utilitas, Transportasi & Bensin, Cicilan & Tempat Tinggal, Anak & Pendidikan, Kesehatan & Skincare, Jajan & Hiburan, Sedekah & Zakat, Perbaikan & Darurat, Lain-lain"}.
 
-Instruksi Ekstraksi Akurat:
-1. "merchant": Nama toko/merchant (misal: "Alfamart SPBU Sukoraharjo", "Indomaret", "Apotek Kimia Farma", "Restoran Sederhana").
-2. "date": Tanggal transaksi format YYYY-MM-DD (misal jika di struk tertulis "03-08-2026", ubah ke "2026-08-03"). Jika tahun tidak ada, asumsikan tahun 2026.
-3. "totalAmount": Total akhir belanja yang harus dibayar (angka murni, setelah potongan diskon).
-4. "suggestedCategory": Kategori umum untuk struk ini jika dirangkum secara global.
-5. "notes": Catatan penting seperti metode pembayaran tunai/qris, kasir, atau nomor bon.
-6. "items": DAFTAR LENGKAP SEMUA BARANG/PRODUK YANG DIBELI (PENTING! Pisahkan setiap baris barang secara individual):
-   - "name": Nama barang yang jelas dan rapi (misal: "Lip Ice Strawberry 2", "Bedak My Baby Lovely 100g", "Minyak Goreng Sania 2L", "Pertalite").
-   - "qty": Jumlah kuantitas barang (angka, default 1).
-   - "price": Nominal harga akhir untuk item ini dalam Rupiah (angka murni). PENTING: Jika ada diskon khusus pada item tersebut (misal Lip Ice 31.300 diskon 8.400 = 22.900), masukkan HARGA BERSIH setelah diskon (22900) agar total semua item pas dengan total belanja akhir.
-   - "originalPrice": Harga sebelum diskon jika ada (opsional, misal 31300).
-   - "discount": Nilai potongan diskon untuk item ini jika ada (opsional, misal 8400).
-   - "category": Kategori pengeluaran yang PALING COCOK KHUSUS UNTUK ITEM INI dipilih dari daftar kategori di atas!
-     Contoh pencocokan kategori per item:
-     * Lip balm, sabun cuci muka, shampoo, obat, vitamin -> "Kesehatan & Skincare"
-     * Bedak bayi, popok, buku, pensil, susu anak -> "Anak & Pendidikan" (atau "Kesehatan & Skincare")
-     * Telur, beras, sayur, daging, bumbu dapur, mie instan -> "Belanja Dapur & Makan"
-     * Kopi botol, es krim, snack, biskuit, camilan -> "Jajan & Hiburan" (atau "Belanja Dapur & Makan")
-     * Bensin, pertalite, pertamax, oli -> "Transportasi & Bensin"
-     * Token listrik, pulsa, air PDAM -> "Tagihan & Utilitas"
-   - "notes": Keterangan tambahan item jika ada (misal: "Diskon Promo Rp 8.400").`;
+ATURAN KRUSIAL STRUK & DISKON INDONESIA:
+1. "merchant": Nama toko/merchant (misal: "Indomaret Fresh Colombo Sleman", "Alfamart", "Superindo", "Solaria").
+2. "date": Tanggal transaksi format YYYY-MM-DD (misal: "2025-08-15").
+3. "totalAmount": TOTAL AKHIR BERSIH YANG DIBAYAR KONSUMEN (angka murni setelah semua diskon, potongan voucher, pembulatan, dan pajak).
+   PENTING:
+   Jika di struk tertulis:
+   - Subtotal / Total Kotor: 64.500
+   - DISKON / ANDA HEMAT: 10.100
+   - TOTAL BELANJA / BAYAR / NON TUNAI: 54.400
+   Maka "totalAmount" WAJIB diisi 54400 (BUKAN 64500!).
+4. "totalDiscount": Total penghematan / total diskon struk (misal: 10100).
+5. "suggestedCategory": Kategori pengeluaran umum.
+6. "notes": Catatan struk seperti metode pembayaran atau nomor bon.
+7. "items": DAFTAR LENGKAP SEMUA BARANG:
+   - "name": Nama barang jelas dan rapi.
+   - "qty": Jumlah kuantitas.
+   - "originalPrice": Harga sebelum diskon (misal 5000).
+   - "discount": Nilai potongan diskon pada item tersebut jika ada (misal baris DISKON: (1.100)).
+   - "price": HARGA BERSIH SETELAH DISKON (misal 5000 - 1100 = 3900). Jika diskon 100% (gratis), isi 0.
+   - "category": Kategori khusus untuk item ini dipilih dari daftar kategori.
+   - "notes": Keterangan tambahan (misal: "Diskon Rp 1.100").
+   - GOLDEN RULE: Jumlah total seluruh price item harus pas dan seimbang dengan totalAmount!`;
 
     let response;
     try {
@@ -134,7 +136,8 @@ Instruksi Ekstraksi Akurat:
             properties: {
               merchant: { type: Type.STRING, description: "Nama toko atau merchant" },
               date: { type: Type.STRING, description: "Tanggal transaksi YYYY-MM-DD" },
-              totalAmount: { type: Type.NUMBER, description: "Total akhir pembayaran dalam Rupiah (setelah diskon)" },
+              totalAmount: { type: Type.NUMBER, description: "Total akhir pembayaran bersih setelah diskon" },
+              totalDiscount: { type: Type.NUMBER, description: "Total potongan diskon / Anda Hemat" },
               suggestedCategory: { type: Type.STRING, description: "Kategori pengeluaran umum" },
               notes: { type: Type.STRING, description: "Catatan penting dari struk" },
               items: {
@@ -144,10 +147,10 @@ Instruksi Ekstraksi Akurat:
                   properties: {
                     name: { type: Type.STRING, description: "Nama barang yang dibeli" },
                     qty: { type: Type.NUMBER, description: "Jumlah kuantitas" },
-                    price: { type: Type.NUMBER, description: "Harga total bersih item setelah diskon" },
+                    price: { type: Type.NUMBER, description: "Harga bersih item setelah diskon" },
                     originalPrice: { type: Type.NUMBER, description: "Harga sebelum diskon jika ada" },
                     discount: { type: Type.NUMBER, description: "Nominal potongan diskon pada item" },
-                    category: { type: Type.STRING, description: "Kategori khusus untuk item ini dari daftar kategori" },
+                    category: { type: Type.STRING, description: "Kategori khusus untuk item ini" },
                     notes: { type: Type.STRING, description: "Catatan item atau keterangan diskon" },
                   },
                   required: ["name", "price"],
@@ -184,75 +187,13 @@ Instruksi Ekstraksi Akurat:
     const text = response.text || "{}";
     const rawParsed = safeExtractJson(text);
 
-    // Normalize keys to prevent any undefined reading errors on frontend
-    const merchantName =
-      rawParsed.merchant ||
-      rawParsed.merchantName ||
-      rawParsed.store ||
-      rawParsed.shopName ||
-      "Belanja Nota / Struk";
-
-    const totalAmount = Number(
-      rawParsed.totalAmount ?? rawParsed.total ?? rawParsed.amount ?? rawParsed.grandTotal ?? 0
-    );
-
-    const dateVal =
-      rawParsed.date ||
-      (rawParsed.transactionDate ? String(rawParsed.transactionDate) : new Date().toISOString().split("T")[0]);
-
-    const suggestedCategory =
-      rawParsed.suggestedCategory || rawParsed.category || "Belanja Dapur & Makan";
-
-    // Clean and normalize items
-    let items = Array.isArray(rawParsed.items) ? rawParsed.items : [];
-    
-    // If no items extracted but totalAmount exists, create 1 default item
-    if (items.length === 0 && totalAmount > 0) {
-      items = [
-        {
-          name: merchantName,
-          qty: 1,
-          price: totalAmount,
-          category: suggestedCategory,
-          notes: rawParsed.notes || "",
-        },
-      ];
-    } else {
-      items = items.map((it: any) => {
-        const itemPrice = Number(it.price ?? it.amount ?? it.subtotal ?? 0);
-        const itemQty = Number(it.qty ?? it.quantity ?? 1);
-        const itemOrig = it.originalPrice ? Number(it.originalPrice) : undefined;
-        const itemDisc = it.discount ? Number(it.discount) : undefined;
-        return {
-          name: String(it.name || "Item Belanja").trim(),
-          qty: itemQty > 0 ? itemQty : 1,
-          price: itemPrice > 0 ? itemPrice : (totalAmount > 0 ? totalAmount : 0),
-          originalPrice: itemOrig,
-          discount: itemDisc,
-          category: it.category || it.suggestedCategory || suggestedCategory,
-          notes: it.notes || (itemDisc ? `Diskon Rp ${itemDisc.toLocaleString('id-ID')}` : ""),
-        };
-      });
-    }
-
-    const notes = rawParsed.notes || "";
-
-    const normalizedData = {
-      merchant: merchantName,
-      merchantName: merchantName,
-      totalAmount: totalAmount,
-      amount: totalAmount,
-      date: dateVal,
-      suggestedCategory: suggestedCategory,
-      category: suggestedCategory,
-      notes: notes,
-      items: items,
-    };
+    // Apply rigorous Indonesian receipt reconciliation engine
+    const reconciledData = reconcileReceiptData(rawParsed, existingCategories);
 
     return res.json({
       success: true,
-      data: normalizedData,
-      receiptData: normalizedData,
+      data: reconciledData,
+      receiptData: reconciledData,
     });
   } catch (error: any) {
     console.error("Error scanning receipt:", error);

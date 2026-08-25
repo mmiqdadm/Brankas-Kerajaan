@@ -1,4 +1,5 @@
 import { GoogleGenAI, Type } from '@google/genai';
+import { reconcileReceiptData } from './receiptReconciler';
 
 const PRIMARY_MODEL = 'gemini-3.1-flash-lite';
 const FALLBACK_MODEL = 'gemini-3.6-flash';
@@ -116,7 +117,8 @@ export async function scanReceiptWithAI(
     if (contentType.includes('application/json')) {
       const resData = await response.json();
       if (response.ok && (resData.success || resData.data || resData.receiptData)) {
-        return resData.data || resData.receiptData;
+        const raw = resData.data || resData.receiptData;
+        return reconcileReceiptData(raw, existingCategories);
       }
       if (resData.error && !resData.error.includes('Unexpected token')) {
         throw new Error(resData.error);
@@ -138,9 +140,19 @@ export async function scanReceiptWithAI(
 
     try {
       const ai = new GoogleGenAI({ apiKey: clientKey });
-      const promptText = `Anda adalah asisten AI akuntansi rumah tangga Indonesia yang membaca foto struk / nota belanja fisik maupun digital.
-Ekstrak informasi toko serta RINCIAN SETIAP ITEM BARANG/JASA yang dibeli secara terpisah dalam format JSON murni.
-Daftar Kategori: ${existingCategories.join(', ') || 'Belanja Dapur & Makan, Tagihan & Utilitas, Transportasi & Bensin, Cicilan & Tempat Tinggal, Anak & Pendidikan, Kesehatan & Skincare, Jajan & Hiburan, Sedekah & Zakat, Perbaikan & Darurat, Lain-lain'}.`;
+      const promptText = `Anda adalah asisten AI akuntansi rumah tangga Indonesia yang membaca foto struk / nota belanja fisik maupun digital (Indomaret, Alfamart, Superindo, Hypermart, SPBU, PLN, apotek, restoran, warung, toko obat, dsb).
+
+Tugas Utama Anda: Ekstrak informasi toko serta RINCIAN SETIAP ITEM BARANG/JASA yang dibeli secara terpisah dalam format JSON murni.
+Daftar Kategori: ${existingCategories.join(', ') || 'Belanja Dapur & Makan, Tagihan & Utilitas, Transportasi & Bensin, Cicilan & Tempat Tinggal, Anak & Pendidikan, Kesehatan & Skincare, Jajan & Hiburan, Sedekah & Zakat, Perbaikan & Darurat, Lain-lain'}.
+
+ATURAN KRUSIAL STRUK & DISKON INDONESIA:
+1. "totalAmount": TOTAL AKHIR BERSIH YANG DIBAYAR KONSUMEN (angka murni setelah semua diskon/voucher/hemat). Jika di struk tertulis TOTAL BELANJA 54.400 dan ANDA HEMAT 10.100, maka totalAmount adalah 54400.
+2. "totalDiscount": Total penghematan diskon.
+3. "items":
+   - "originalPrice": Harga normal sebelum diskon (misal 5000).
+   - "discount": Nilai potongan diskon item jika ada (misal baris DISKON: (1.100)).
+   - "price": HARGA BERSIH SETELAH DISKON (misal 5000 - 1100 = 3900). Jika gratis isi 0.
+   - GOLDEN RULE: Jumlah total seluruh price item harus seimbang dengan totalAmount!`;
 
       const contents = {
         parts: [
@@ -157,6 +169,7 @@ Daftar Kategori: ${existingCategories.join(', ') || 'Belanja Dapur & Makan, Tagi
             merchant: { type: Type.STRING },
             date: { type: Type.STRING },
             totalAmount: { type: Type.NUMBER },
+            totalDiscount: { type: Type.NUMBER },
             suggestedCategory: { type: Type.STRING },
             notes: { type: Type.STRING },
             items: {
@@ -196,7 +209,7 @@ Daftar Kategori: ${existingCategories.join(', ') || 'Belanja Dapur & Makan, Tagi
       }
 
       const parsed = safeExtractJson(response.text || '{}');
-      return parsed;
+      return reconcileReceiptData(parsed, existingCategories);
     } catch (clientErr: any) {
       console.error('Client-side Gemini failed:', clientErr);
       throw new Error(`Gagal memproses struk dengan Gemini AI: ${clientErr.message || 'Periksa API Key Anda'}`);
@@ -205,7 +218,7 @@ Daftar Kategori: ${existingCategories.join(', ') || 'Belanja Dapur & Makan, Tagi
 
   // 3. Informative Error Description
   throw new Error(
-    'Kunci API Gemini belum dipasang. Buka menu Pengaturan -> Konfigurasi AI untuk memasukkan API Key Gemini Anda.'
+    'Kunci API Gemini belum dipasang di environment Vercel (GEMINI_API_KEY / VITE_GEMINI_API_KEY) atau file .env.'
   );
 }
 

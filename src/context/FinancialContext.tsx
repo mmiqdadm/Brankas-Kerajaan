@@ -27,6 +27,7 @@ import {
   generateInitialTransactions,
 } from '../utils/mockInitialData';
 import { calculateCyclePeriod, toDateInputValue, formatRupiah } from '../utils/formatters';
+import { mergeHouseholdData } from '../utils/syncMerger';
 
 interface FinancialContextType {
   // Core Data
@@ -352,7 +353,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           profile: { ...profile, syncLastUpdated: Date.now() },
         };
 
-        const res = await fetch('/api/sync/push', {
+        const res = await fetch('/api/sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -363,10 +364,13 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           }),
         });
 
-        const resData = await res.json();
-        if (res.ok && resData.success) {
-          lastKnownSyncTimeRef.current = resData.updatedAt;
-          setLastSyncTime(resData.updatedAt);
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const resData = await res.json();
+          if (res.ok && resData.success) {
+            lastKnownSyncTimeRef.current = resData.updatedAt;
+            setLastSyncTime(resData.updatedAt);
+          }
         }
       } catch (err) {
         console.warn('Auto sync push error:', err);
@@ -414,18 +418,34 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         const res = await fetch(`/api/sync/pull/${encodeURIComponent(roomCode)}${pinQuery}`);
         if (!res.ok) return;
 
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) return;
+
         const result = await res.json();
         if (result.success && result.data && result.updatedAt) {
           const remoteTime = Number(result.updatedAt);
           const currentLocalTime = lastKnownSyncTimeRef.current || 0;
 
-          // If remote data is newer than what we have locally, apply it instantly!
+          // If remote data is newer than what we have locally, merge and apply it instantly!
           if (remoteTime > currentLocalTime) {
             isRemoteUpdateRef.current = true;
             lastKnownSyncTimeRef.current = remoteTime;
             setLastSyncTime(remoteTime);
 
-            const d = result.data;
+            const localPayload = {
+              transactions,
+              categories,
+              wallets,
+              banks,
+              bills,
+              cycleConfig,
+              budgetThresholds,
+              profile,
+            };
+
+            const { merged, newCountFromPartner } = mergeHouseholdData(localPayload, result.data);
+            const d = merged as any;
+
             if (d.transactions) setTransactions(d.transactions);
             if (d.categories) setCategories(d.categories);
             if (d.wallets) setWallets(d.wallets);
@@ -440,7 +460,9 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
                 syncLastUpdated: remoteTime,
               }));
             }
-            showToast('🔄 Data terbaru dari pasangan berhasil disinkronkan', 'info', 2500);
+            if (newCountFromPartner > 0) {
+              showToast(`🔄 ${newCountFromPartner} transaksi baru dari pasangan diselaraskan`, 'info', 3000);
+            }
           }
         }
       } catch (err) {
@@ -1081,16 +1103,20 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     setChatMessages([]);
   };
 
-  // Cloud Sync
+  // Cloud Sync (Two-Way Pull, Merge, and Push)
   const syncWithCloud = async (isManual: boolean = false): Promise<{ success: boolean; message: string }> => {
-    if (!profile.syncRoomCode) {
-      return { success: false, message: 'Kode Ruangan Sinkronisasi belum diatur di Pengaturan' };
+    const roomCode = (profile.syncRoomCode || '').trim().toUpperCase();
+    if (!roomCode) {
+      const msg = 'Kode Ruangan Sinkronisasi belum diatur di menu Pengaturan -> Cloud Pasangan';
+      if (isManual) showToast(msg, 'error');
+      return { success: false, message: msg };
     }
 
     try {
       setIsSyncing(true);
 
-      const payload = {
+      const pinCode = profile.pinCode || '';
+      const localPayload = {
         transactions,
         categories,
         wallets,
@@ -1099,34 +1125,83 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         cycleConfig,
         budgetThresholds,
         profile: { ...profile, syncLastUpdated: Date.now() },
+        updatedAt: Date.now(),
+        sender: profile.partner1Name || 'Pengguna',
       };
 
-      const res = await fetch('/api/sync/push', {
+      let finalPayload = localPayload;
+      let newCount = 0;
+
+      // STEP 1: PULL latest data from cloud
+      try {
+        const pullRes = await fetch(`/api/sync?roomCode=${encodeURIComponent(roomCode)}&pinHash=${encodeURIComponent(pinCode)}`);
+        const contentType = pullRes.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const pullData = await pullRes.json();
+          if (pullData.success && pullData.exists && pullData.data) {
+            const mergeResult = mergeHouseholdData(localPayload, pullData.data);
+            finalPayload = mergeResult.merged as any;
+            newCount = mergeResult.newCountFromPartner;
+
+            // Apply merged updates locally
+            setTransactions(finalPayload.transactions);
+            setCategories(finalPayload.categories);
+            setWallets(finalPayload.wallets);
+            setBanks(finalPayload.banks);
+            setBills(finalPayload.bills);
+            if (finalPayload.cycleConfig) setCycleConfig(finalPayload.cycleConfig);
+            if (finalPayload.budgetThresholds) setBudgetThresholds(finalPayload.budgetThresholds);
+            if (finalPayload.profile) {
+              setProfile((prev) => ({
+                ...prev,
+                ...finalPayload.profile,
+                syncLastUpdated: finalPayload.updatedAt || Date.now(),
+              }));
+            }
+          }
+        }
+      } catch (pullErr) {
+        console.warn('Pull cloud data failed or offline, proceeding to push:', pullErr);
+      }
+
+      // STEP 2: PUSH the reconciled & merged state back to cloud
+      const pushRes = await fetch('/api/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          roomCode: profile.syncRoomCode,
-          pinHash: profile.pinCode || '',
-          payload,
+          roomCode,
+          pinHash: pinCode,
+          payload: finalPayload,
           sender: profile.partner1Name || 'Pengguna',
         }),
       });
 
-      const resData = await res.json();
-      if (res.ok && resData.success) {
-        setLastSyncTime(resData.updatedAt);
-        setProfile((prev) => ({ ...prev, syncLastUpdated: resData.updatedAt }));
-        const msg = isManual ? 'Sinkronisasi berhasil! Data tersimpan di Cloud Bersama.' : 'Tersinkronisasi otomatis.';
-        showToast(msg, 'success');
-        return { success: true, message: msg };
-      } else {
-        const errMsg = resData.error || 'Gagal sinkronisasi';
-        showToast(errMsg, 'error');
-        return { success: false, message: errMsg };
+      const contentType = pushRes.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error('Server mengembalikan respon non-JSON. Pastikan Vercel telah diperbarui.');
       }
+
+      const pushData = await pushRes.json();
+      if (!pushRes.ok || !pushData.success) {
+        throw new Error(pushData.error || 'Gagal menyimpan data ke cloud');
+      }
+
+      const syncTime = pushData.updatedAt || Date.now();
+      setLastSyncTime(syncTime);
+      setProfile((prev) => ({ ...prev, syncLastUpdated: syncTime }));
+
+      const successMsg = newCount > 0
+        ? `🎉 Sinkronisasi Berhasil! ${newCount} transaksi baru dari pasangan ditambahkan.`
+        : isManual
+        ? '✅ Sinkronisasi Berhasil! Data kedua perangkat sudah pas dan selaras.'
+        : 'Data tersinkronisasi otomatis.';
+
+      showToast(successMsg, 'success');
+      return { success: true, message: successMsg };
     } catch (err: any) {
-      const errMsg = err.message || 'Koneksi gagal';
-      showToast(errMsg, 'error');
+      console.error('Sync error:', err);
+      const errMsg = err.message || 'Koneksi ke cloud sinkronisasi gagal.';
+      if (isManual) showToast(errMsg, 'error');
       return { success: false, message: errMsg };
     } finally {
       setIsSyncing(false);

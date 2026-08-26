@@ -343,17 +343,17 @@ Prinsip komunikasi Anda:
 });
 
 // 5. Cloud Sync APIs (Pair Room Sharing)
-app.post("/api/sync/push", (req, res) => {
-  const { roomCode, pinHash, payload, sender } = req.body;
+const handleSyncPush = (req: any, res: any) => {
+  const { roomCode, pinHash, payload, sender } = req.body || {};
   if (!roomCode || !payload) {
-    return res.status(400).json({ error: "roomCode and payload are required" });
+    return res.status(400).json({ success: false, error: "roomCode and payload are required" });
   }
 
   const cleanCode = String(roomCode).trim().toUpperCase();
   const existing = syncRooms[cleanCode];
 
-  if (existing && existing.pinHash && existing.pinHash !== pinHash) {
-    return res.status(403).json({ error: "PIN sinkronisasi tidak cocok untuk ruangan ini" });
+  if (existing && existing.pinHash && pinHash && existing.pinHash !== pinHash) {
+    return res.status(403).json({ success: false, error: "PIN sinkronisasi tidak cocok untuk ruangan ini" });
   }
 
   syncRooms[cleanCode] = {
@@ -369,28 +369,39 @@ app.post("/api/sync/push", (req, res) => {
     message: "Data berhasil disinkronkan ke cloud bersama",
     updatedAt: syncRooms[cleanCode].updatedAt,
   });
-});
+};
 
-app.get("/api/sync/pull/:roomCode", (req, res) => {
-  const roomCode = String(req.params.roomCode).trim().toUpperCase();
+const handleSyncPull = (req: any, res: any) => {
+  const roomCodeParam = req.params.roomCode || req.query.roomCode || req.query.code;
+  const roomCode = String(roomCodeParam || "").trim().toUpperCase();
   const pinHash = req.query.pinHash as string;
+
+  if (!roomCode) {
+    return res.status(400).json({ success: false, error: "roomCode parameter is required" });
+  }
 
   const room = syncRooms[roomCode];
   if (!room) {
-    return res.status(404).json({ error: "Ruangan sinkronisasi belum ditemukan atau belum ada data" });
+    return res.json({ success: true, exists: false, data: null, message: "Ruangan belum ada data" });
   }
 
-  if (room.pinHash && room.pinHash !== pinHash) {
-    return res.status(403).json({ error: "PIN akses ruangan salah" });
+  if (room.pinHash && pinHash && room.pinHash !== pinHash) {
+    return res.status(403).json({ success: false, error: "PIN akses ruangan salah" });
   }
 
   return res.json({
     success: true,
+    exists: true,
     data: room.data,
     updatedAt: room.updatedAt,
     lastUpdatedBy: room.lastUpdatedBy,
   });
-});
+};
+
+app.post("/api/sync", handleSyncPush);
+app.post("/api/sync/push", handleSyncPush);
+app.get("/api/sync", handleSyncPull);
+app.get("/api/sync/pull/:roomCode", handleSyncPull);
 
 app.post("/api/sync/check-room", (req, res) => {
   const { roomCode } = req.body;

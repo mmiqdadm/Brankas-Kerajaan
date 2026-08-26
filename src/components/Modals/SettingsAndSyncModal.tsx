@@ -4,6 +4,7 @@ import { formatRupiah, formatShortRupiah } from '../../utils/formatters';
 import { IconRenderer } from '../Common/IconRenderer';
 import { CurrencyInput } from '../Common/CurrencyInput';
 import { Category } from '../../types';
+import { mergeHouseholdData } from '../../utils/syncMerger';
 import {
   X,
   Settings,
@@ -22,6 +23,9 @@ import {
   RefreshCw,
   Check,
   AlertCircle,
+  Copy,
+  ClipboardPaste,
+  Share2,
 } from 'lucide-react';
 
 export const SettingsAndSyncModal: React.FC = () => {
@@ -47,6 +51,7 @@ export const SettingsAndSyncModal: React.FC = () => {
     resetAllData,
     clearAllTransactionsAndBalances,
     requestConfirm,
+    showToast,
   } = useFinancial();
 
   const [activeTab, setActiveTab] = useState<'cycle' | 'categories' | 'sync' | 'security' | 'backup'>('cycle');
@@ -62,6 +67,8 @@ export const SettingsAndSyncModal: React.FC = () => {
   // Cloud Sync form
   const [roomCode, setRoomCode] = useState(profile.syncRoomCode || '');
   const [syncStatusMsg, setSyncStatusMsg] = useState('');
+  const [isPastingP2P, setIsPastingP2P] = useState(false);
+  const [p2pInputText, setP2PInputText] = useState('');
 
   // Security form
   const [isPinEnabled, setIsPinEnabled] = useState(profile.isPinProtected || false);
@@ -111,11 +118,66 @@ export const SettingsAndSyncModal: React.FC = () => {
       return;
     }
     updateProfile({ syncRoomCode: roomCode.trim().toUpperCase() });
-    const res = await syncWithCloud();
+    const res = await syncWithCloud(true);
     if (res.success) {
-      setSyncStatusMsg('Sinkronisasi cloud real-time berhasil!');
+      setSyncStatusMsg(res.message);
     } else {
       setSyncStatusMsg(`Gagal sync: ${res.message}`);
+    }
+  };
+
+  const handleCopyP2P = () => {
+    const p2pPayload = {
+      transactions,
+      categories,
+      wallets,
+      banks,
+      bills,
+      cycleConfig,
+      budgetThresholds,
+      profile: { ...profile, syncLastUpdated: Date.now() },
+      updatedAt: Date.now(),
+      sender: profile.partner1Name || 'Pengguna',
+    };
+    navigator.clipboard.writeText(JSON.stringify(p2pPayload));
+    showToast('📋 Data keuangan berhasil disalin! Silakan kirimkan ke WhatsApp pasangan Anda.', 'success');
+  };
+
+  const handleMergeP2P = () => {
+    try {
+      if (!p2pInputText.trim()) {
+        showToast('Tempelkan teks data dari pasangan terlebih dahulu.', 'error');
+        return;
+      }
+      const remoteData = JSON.parse(p2pInputText.trim());
+      const localData = {
+        transactions,
+        categories,
+        wallets,
+        banks,
+        bills,
+        cycleConfig,
+        budgetThresholds,
+        profile,
+      };
+
+      const { merged, newCountFromPartner } = mergeHouseholdData(localData, remoteData);
+      const keyPrefix = 'mkr_household_finance_live_v1';
+      localStorage.setItem(`${keyPrefix}_tx`, JSON.stringify(merged.transactions));
+      localStorage.setItem(`${keyPrefix}_cats`, JSON.stringify(merged.categories));
+      localStorage.setItem(`${keyPrefix}_wallets`, JSON.stringify(merged.wallets));
+      localStorage.setItem(`${keyPrefix}_banks`, JSON.stringify(merged.banks));
+      localStorage.setItem(`${keyPrefix}_bills`, JSON.stringify(merged.bills));
+      if (merged.cycleConfig) localStorage.setItem(`${keyPrefix}_cycle`, JSON.stringify(merged.cycleConfig));
+      if (merged.budgetThresholds) localStorage.setItem(`${keyPrefix}_thresholds`, JSON.stringify(merged.budgetThresholds));
+      if (merged.profile) localStorage.setItem(`${keyPrefix}_profile`, JSON.stringify(merged.profile));
+
+      showToast(`🎉 Berhasil menyelaraskan ${newCountFromPartner} transaksi baru dari pasangan!`, 'success');
+      setIsPastingP2P(false);
+      setP2PInputText('');
+      setTimeout(() => window.location.reload(), 1200);
+    } catch (err: any) {
+      showToast('Format data tidak valid. Pastikan Anda menyalin seluruh teks dari pasangan.', 'error');
     }
   };
 
@@ -537,6 +599,60 @@ export const SettingsAndSyncModal: React.FC = () => {
                   <span>{isSyncing ? 'Menyinkronkan...' : 'Sinkronkan Sekarang'}</span>
                 </button>
               </div>
+            </div>
+
+            {/* Direct P2P WhatsApp Sync Card */}
+            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-3">
+              <div>
+                <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                  <Share2 className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>Sinkronisasi Cadangan Langsung (WhatsApp / P2P)</span>
+                </h4>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Opsi instan tanpa server: Salin data dari HP pasangan lalu tempelkan di sini untuk menyelaraskan transaksi secara langsung.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleCopyP2P}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold hover:bg-slate-300 dark:hover:bg-slate-600 active:scale-95 transition-all"
+                >
+                  <Copy className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Salin Data untuk Pasangan</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsPastingP2P(!isPastingP2P)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm active:scale-95 transition-all"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5" />
+                  <span>{isPastingP2P ? 'Tutup Kolom Tempel' : 'Tempel Data dari Pasangan'}</span>
+                </button>
+              </div>
+
+              {isPastingP2P && (
+                <div className="mt-2 space-y-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+                  <textarea
+                    rows={3}
+                    placeholder="Tempelkan teks data yang dikirim oleh pasangan Anda di sini..."
+                    value={p2pInputText}
+                    onChange={(e) => setP2PInputText(e.target.value)}
+                    className="w-full text-xs font-mono rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-2.5 text-slate-900 dark:text-white"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleMergeP2P}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm active:scale-95"
+                    >
+                      Gabungkan Transaksi Pasangan
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}

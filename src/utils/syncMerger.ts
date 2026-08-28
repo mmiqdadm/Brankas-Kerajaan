@@ -1,10 +1,19 @@
 /**
- * Smart Household Financial Sync Merger
- * Menggabungkan data finansial pasangan dari dua perangkat (suami & istri) secara cerdas:
- * - Transaksi digabungkan berdasarkan ID unik tanpa saling hapus / timpa
- * - Saldo kantong & bank diselaraskan dengan pembaruan paling mutakhir
- * - Kategori baru dari kedua belah pihak dipertahankan
- * - Tagihan bulanan disinkronkan status pembayarannya
+ * Smart Household Financial Sync Merger (V2 - State Authoritative)
+ * 
+ * Prinsip Sinkronisasi Multi-Perangkat Suami-Istri:
+ * 1. TRANSAKSI (Append-Only Event Ledger):
+ *    - Digabungkan berdasarkan ID unik.
+ *    - Transaksi baru yang dicatat suami dan transaksi baru yang dicatat istri
+ *      keduanya tetap ada dan tidak akan saling menghapus.
+ * 
+ * 2. KANTONG (WALLETS), REKENING BANK (BANKS), TAGIHAN (BILLS), & KATEGORI (CATEGORIES):
+ *    - Bersifat "Koleksi Deklaratif" (bisa diedit namanya, saldonya, atau dihapus).
+ *    - JANGAN PERNAH di-union sembarangan! Union array menyebabkan kantong yang sudah
+ *      dihapus hidup kembali (resurrection bug) atau menduplikasi diri.
+ *    - Digunakan prinsip "Snapshot Terkini yang Berkuasa (Authoritative Snapshot)":
+ *      Jika remote diperbarui lebih baru dari lokal, maka daftar remote menggantikan
+ *      daftar lokal secara utuh. Sebaliknya jika lokal lebih baru, daftar lokal dipertahankan.
  */
 
 import { Transaction, Category, Wallet, BankAccount, RecurringBill, HouseholdProfile } from '../types';
@@ -25,19 +34,19 @@ export interface SyncPayload {
 export function mergeHouseholdData(
   local: SyncPayload,
   remote: SyncPayload
-): { merged: SyncPayload; newCountFromPartner: number } {
+): { merged: SyncPayload; newCountFromPartner: number; wasRemoteAuthoritative: boolean } {
   if (!remote || !Array.isArray(remote.transactions)) {
-    return { merged: local, newCountFromPartner: 0 };
+    return { merged: local, newCountFromPartner: 0, wasRemoteAuthoritative: false };
   }
   if (!local || !Array.isArray(local.transactions)) {
-    return { merged: remote, newCountFromPartner: remote.transactions.length };
+    return { merged: remote, newCountFromPartner: remote.transactions.length, wasRemoteAuthoritative: true };
   }
 
-  // 1. Gabungkan Transaksi Berdasarkan ID Unik
+  // 1. GABUNGKAN TRANSAKSI (Event Sourcing / Ledger Deduping)
   const txMap = new Map<string, Transaction>();
   let newCountFromPartner = 0;
 
-  // Masukkan semua transaksi lokal
+  // Masukkan transaksi lokal
   (local.transactions || []).forEach((tx) => {
     if (tx && tx.id) {
       txMap.set(tx.id, tx);
@@ -61,77 +70,51 @@ export function mergeHouseholdData(
     }
   });
 
-  // Urutkan transaksi dari yang paling baru ke paling lama
+  // Urutkan transaksi: tanggal terbaru & jam terbaru di atas
   const mergedTransactions = Array.from(txMap.values()).sort((a, b) => {
     const dateTimeA = `${a.date || ''} ${a.time || '00:00'}`;
     const dateTimeB = `${b.date || ''} ${b.time || '00:00'}`;
-    return dateTimeB.localeCompare(dateTimeA);
-  });
-
-  // 2. Gabungkan Kategori (Pertahankan semua kategori unik)
-  const catMap = new Map<string, Category>();
-  (local.categories || []).forEach((c) => {
-    if (c && c.id) catMap.set(c.id, c);
-  });
-  (remote.categories || []).forEach((c) => {
-    if (c && c.id && !catMap.has(c.id)) {
-      catMap.set(c.id, c);
+    if (dateTimeB !== dateTimeA) {
+      return dateTimeB.localeCompare(dateTimeA);
     }
+    return (b.createdAt || 0) - (a.createdAt || 0);
   });
-  const mergedCategories = Array.from(catMap.values());
 
-  // 3. Tentukan prioritas pembaruan saldo dompet & rekening bank
-  const localLastUpdate = local.profile?.syncLastUpdated || local.updatedAt || 0;
-  const remoteLastUpdate = remote.profile?.syncLastUpdated || remote.updatedAt || 0;
-  const isRemoteNewer = remoteLastUpdate > localLastUpdate;
+  // 2. TENTUKAN WAKTU PEMBARUAN (Timestamp Resolution)
+  const localTime = local.profile?.syncLastUpdated || local.updatedAt || 0;
+  const remoteTime = remote.profile?.syncLastUpdated || remote.updatedAt || 0;
 
-  // Saldo Kantong (Wallets)
-  const walletMap = new Map<string, Wallet>();
-  (local.wallets || []).forEach((w) => {
-    if (w && w.id) walletMap.set(w.id, w);
-  });
-  (remote.wallets || []).forEach((w) => {
-    if (w && w.id) {
-      if (!walletMap.has(w.id)) {
-        walletMap.set(w.id, w);
-      } else if (isRemoteNewer) {
-        walletMap.set(w.id, w);
-      }
-    }
-  });
-  const mergedWallets = Array.from(walletMap.values());
+  // Remote dianggap lebih baru jika memiliki selisih waktu positif
+  const isRemoteNewer = remoteTime > localTime;
 
-  // Rekening Bank
-  const bankMap = new Map<string, BankAccount>();
-  (local.banks || []).forEach((b) => {
-    if (b && b.id) bankMap.set(b.id, b);
-  });
-  (remote.banks || []).forEach((b) => {
-    if (b && b.id) {
-      if (!bankMap.has(b.id)) {
-        bankMap.set(b.id, b);
-      } else if (isRemoteNewer) {
-        bankMap.set(b.id, b);
-      }
-    }
-  });
-  const mergedBanks = Array.from(bankMap.values());
+  // 3. KOLEKSI DEKLARATIF: Authoritative Snapshot (Mencegah Duplikasi / Hantu Kantong)
+  // Jika remote lebih baru (misal: istri baru saja menambah/mengedit/menghapus kantong),
+  // maka daftar kantong, bank, tagihan, dan kategori remote MENGGANTIKAN versi lokal secara utuh.
+  const mergedWallets = isRemoteNewer
+    ? (Array.isArray(remote.wallets) && remote.wallets.length > 0 ? remote.wallets : local.wallets)
+    : (Array.isArray(local.wallets) && local.wallets.length > 0 ? local.wallets : remote.wallets);
 
-  // Tagihan Rutin (Bills)
-  const billMap = new Map<string, RecurringBill>();
-  (local.bills || []).forEach((b) => {
-    if (b && b.id) billMap.set(b.id, b);
-  });
-  (remote.bills || []).forEach((b) => {
-    if (b && b.id) {
-      if (!billMap.has(b.id)) {
-        billMap.set(b.id, b);
-      } else if (isRemoteNewer || b.isPaidThisCycle) {
-        billMap.set(b.id, b);
-      }
-    }
-  });
-  const mergedBills = Array.from(billMap.values());
+  const mergedBanks = isRemoteNewer
+    ? (Array.isArray(remote.banks) && remote.banks.length > 0 ? remote.banks : local.banks)
+    : (Array.isArray(local.banks) && local.banks.length > 0 ? local.banks : remote.banks);
+
+  const mergedBills = isRemoteNewer
+    ? (Array.isArray(remote.bills) ? remote.bills : local.bills)
+    : (Array.isArray(local.bills) ? local.bills : remote.bills);
+
+  const mergedCategories = isRemoteNewer
+    ? (Array.isArray(remote.categories) && remote.categories.length > 0 ? remote.categories : local.categories)
+    : (Array.isArray(local.categories) && local.categories.length > 0 ? local.categories : remote.categories);
+
+  const mergedCycleConfig = isRemoteNewer
+    ? (remote.cycleConfig || local.cycleConfig)
+    : (local.cycleConfig || remote.cycleConfig);
+
+  const mergedBudgetThresholds = isRemoteNewer
+    ? (remote.budgetThresholds || local.budgetThresholds)
+    : (local.budgetThresholds || remote.budgetThresholds);
+
+  const finalTimestamp = Math.max(localTime, remoteTime, Date.now());
 
   const mergedPayload: SyncPayload = {
     transactions: mergedTransactions,
@@ -139,18 +122,19 @@ export function mergeHouseholdData(
     wallets: mergedWallets,
     banks: mergedBanks,
     bills: mergedBills,
-    cycleConfig: isRemoteNewer ? (remote.cycleConfig || local.cycleConfig) : (local.cycleConfig || remote.cycleConfig),
-    budgetThresholds: isRemoteNewer ? (remote.budgetThresholds || local.budgetThresholds) : (local.budgetThresholds || remote.budgetThresholds),
+    cycleConfig: mergedCycleConfig,
+    budgetThresholds: mergedBudgetThresholds,
     profile: {
       ...(local.profile || {}),
       ...(remote.profile || {}),
-      syncLastUpdated: Math.max(localLastUpdate, remoteLastUpdate, Date.now()),
+      syncLastUpdated: finalTimestamp,
     } as HouseholdProfile,
-    updatedAt: Math.max(localLastUpdate, remoteLastUpdate, Date.now()),
+    updatedAt: finalTimestamp,
   };
 
   return {
     merged: mergedPayload,
     newCountFromPartner,
+    wasRemoteAuthoritative: isRemoteNewer,
   };
 }

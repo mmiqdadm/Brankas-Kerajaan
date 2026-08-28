@@ -87,10 +87,12 @@ interface FinancialContextType {
   addWallet: (wallet: Omit<Wallet, 'id' | 'balance'>, initialBalance?: number) => void;
   updateWallet: (id: string, updated: Partial<Wallet>) => void;
   deleteWallet: (id: string) => void;
+  resetWalletBalance: (id: string) => void;
 
   addBankAccount: (bank: Omit<BankAccount, 'id' | 'balance'>, initialBalance?: number) => void;
   updateBankAccount: (id: string, updated: Partial<BankAccount>) => void;
   deleteBankAccount: (id: string) => void;
+  resetBankAccountBalance: (id: string) => void;
 
   transferFunds: (
     sourceId: string,
@@ -290,9 +292,16 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   // Sync state
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState<number | null>(profile.syncLastUpdated || null);
-  const isRemoteUpdateRef = useRef(false);
+  const ignorePushUntilRef = useRef<number>(0);
+  const lastUserActionTimeRef = useRef<number>(0);
   const lastKnownSyncTimeRef = useRef<number>(profile.syncLastUpdated || 0);
   const pushDebounceTimerRef = useRef<any>(null);
+
+  // Helper to mark when a user explicitly created/updated/deleted an item on this device
+  const markUserAction = () => {
+    lastUserActionTimeRef.current = Date.now();
+    ignorePushUntilRef.current = 0; // Allow immediate debounced push
+  };
 
   // Synchronize with LocalStorage
   useEffect(() => {
@@ -331,8 +340,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   useEffect(() => {
     if (!profile.syncRoomCode) return;
 
-    if (isRemoteUpdateRef.current) {
-      isRemoteUpdateRef.current = false;
+    // CRITICAL: If this state update was triggered by an incoming remote sync, DO NOT push it back!
+    if (Date.now() < ignorePushUntilRef.current) {
       return;
     }
 
@@ -341,6 +350,9 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
 
     pushDebounceTimerRef.current = setTimeout(async () => {
+      // Re-check lock before network flight
+      if (Date.now() < ignorePushUntilRef.current) return;
+
       try {
         const payload = {
           transactions,
@@ -351,6 +363,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           cycleConfig,
           budgetThresholds,
           profile: { ...profile, syncLastUpdated: Date.now() },
+          updatedAt: Date.now(),
         };
 
         const res = await fetch('/api/sync', {
@@ -375,7 +388,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       } catch (err) {
         console.warn('Auto sync push error:', err);
       }
-    }, 600);
+    }, 700);
 
     return () => {
       if (pushDebounceTimerRef.current) {
@@ -428,7 +441,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
 
           // If remote data is newer than what we have locally, merge and apply it instantly!
           if (remoteTime > currentLocalTime) {
-            isRemoteUpdateRef.current = true;
+            // LOCK auto-push for 4.0 seconds so React re-renders from state setting DO NOT push back!
+            ignorePushUntilRef.current = Date.now() + 4000;
             lastKnownSyncTimeRef.current = remoteTime;
             setLastSyncTime(remoteTime);
 
@@ -441,9 +455,10 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
               cycleConfig,
               budgetThresholds,
               profile,
+              updatedAt: currentLocalTime,
             };
 
-            const { merged, newCountFromPartner } = mergeHouseholdData(localPayload, result.data);
+            const { merged, newCountFromPartner, wasRemoteAuthoritative } = mergeHouseholdData(localPayload, result.data);
             const d = merged as any;
 
             if (d.transactions) setTransactions(d.transactions);
@@ -462,6 +477,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
             }
             if (newCountFromPartner > 0) {
               showToast(`🔄 ${newCountFromPartner} transaksi baru dari pasangan diselaraskan`, 'info', 3000);
+            } else if (wasRemoteAuthoritative) {
+              showToast('🔄 Perubahan kantong/rekening dari pasangan diselaraskan', 'info', 2500);
             }
           }
         }
@@ -941,6 +958,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     };
 
     setTransactions((prev) => [newTx, ...prev]);
+    markUserAction();
     showToast(`🔄 Transfer dana ${formatRupiah(amount)} berhasil`, 'success');
     return { success: true };
   };
@@ -953,18 +971,28 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       balance: initialBalance,
     };
     setWallets((prev) => [...prev, newWallet]);
+    markUserAction();
     showToast(`✨ Kantong "${walletData.name}" berhasil dibuat`, 'success');
   };
 
   const updateWallet = (id: string, updated: Partial<Wallet>) => {
     setWallets((prev) => prev.map((w) => (w.id === id ? { ...w, ...updated } : w)));
+    markUserAction();
     showToast('Kantong berhasil diperbarui', 'success');
   };
 
   const deleteWallet = (id: string) => {
     const wName = wallets.find((w) => w.id === id)?.name || 'Kantong';
     setWallets((prev) => prev.filter((w) => w.id !== id));
+    markUserAction();
     showToast(`🗑️ ${wName} telah dihapus`, 'info');
+  };
+
+  const resetWalletBalance = (id: string) => {
+    const wName = wallets.find((w) => w.id === id)?.name || 'Kantong';
+    setWallets((prev) => prev.map((w) => (w.id === id ? { ...w, balance: 0 } : w)));
+    markUserAction();
+    showToast(`🔄 Saldo kantong "${wName}" berhasil di-reset ke Rp 0`, 'info');
   };
 
   // Bank Accounts CRUD
@@ -975,18 +1003,28 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       balance: initialBalance,
     };
     setBanks((prev) => [...prev, newBank]);
+    markUserAction();
     showToast(`🏦 Rekening Bank "${bankData.name}" berhasil ditambahkan`, 'success');
   };
 
   const updateBankAccount = (id: string, updated: Partial<BankAccount>) => {
     setBanks((prev) => prev.map((b) => (b.id === id ? { ...b, ...updated } : b)));
+    markUserAction();
     showToast('Rekening bank berhasil diperbarui', 'success');
   };
 
   const deleteBankAccount = (id: string) => {
     const bName = banks.find((b) => b.id === id)?.name || 'Rekening';
     setBanks((prev) => prev.filter((b) => b.id !== id));
+    markUserAction();
     showToast(`🗑️ ${bName} telah dihapus`, 'info');
+  };
+
+  const resetBankAccountBalance = (id: string) => {
+    const bName = banks.find((b) => b.id === id)?.name || 'Rekening';
+    setBanks((prev) => prev.map((b) => (b.id === id ? { ...b, balance: 0 } : b)));
+    markUserAction();
+    showToast(`🔄 Saldo rekening "${bName}" berhasil di-reset ke Rp 0`, 'info');
   };
 
   // Categories CRUD
@@ -1143,6 +1181,9 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
             finalPayload = mergeResult.merged as any;
             newCount = mergeResult.newCountFromPartner;
 
+            // Lock auto-push so React state updates don't fire an overlapping background push
+            ignorePushUntilRef.current = Date.now() + 4000;
+
             // Apply merged updates locally
             setTransactions(finalPayload.transactions);
             setCategories(finalPayload.categories);
@@ -1287,10 +1328,12 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     addWallet,
     updateWallet,
     deleteWallet,
+    resetWalletBalance,
 
     addBankAccount,
     updateBankAccount,
     deleteBankAccount,
+    resetBankAccountBalance,
 
     transferFunds,
 

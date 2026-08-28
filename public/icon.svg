@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
+  <defs>
+    <!-- Background Gradient -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e1b4b" />
+      <stop offset="50%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#020617" />
+    </linearGradient>
+
+    <!-- Gold Gradient -->
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="25%" stop-color="#f59e0b" />
+      <stop offset="60%" stop-color="#d97706" />
+      <stop offset="100%" stop-color="#78350f" />
+    </linearGradient>
+
+    <!-- Vault Steel Gradient -->
+    <linearGradient id="steelGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#475569" />
+      <stop offset="50%" stop-color="#334155" />
+      <stop offset="100%" stop-color="#1e293b" />
+    </linearGradient>
+
+    <!-- Emerald Glow -->
+    <linearGradient id="emeraldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34d399" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+
+    <!-- Drop Shadow Filter -->
+    <filter id="shadow" x="-10%" y="-10%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#000000" flood-opacity="0.5" />
+    </filter>
+
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="8" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over" />
+    </filter>
+  </defs>
+
+  <!-- App Icon Background Squircle -->
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)" />
+  
+  <!-- Outer Gold Accent Rim -->
+  <rect x="16" y="16" width="480" height="480" rx="98" fill="none" stroke="url(#goldGrad)" stroke-width="4" stroke-opacity="0.4" />
+
+  <!-- Vault Body Outer Case -->
+  <rect x="76" y="130" width="360" height="320" rx="44" fill="url(#steelGrad)" stroke="url(#goldGrad)" stroke-width="8" filter="url(#shadow)" />
+
+  <!-- Vault Inner Recess Door -->
+  <rect x="100" y="154" width="312" height="272" rx="32" fill="#1e293b" stroke="#64748b" stroke-width="3" />
+
+  <!-- Heavy Vault Corner Bolts -->
+  <circle cx="124" cy="178" r="8" fill="url(#goldGrad)" />
+  <circle cx="388" cy="178" r="8" fill="url(#goldGrad)" />
+  <circle cx="124" cy="402" r="8" fill="url(#goldGrad)" />
+  <circle cx="388" cy="402" r="8" fill="url(#goldGrad)" />
+
+  <!-- Central Dial Base Ring -->
+  <circle cx="256" cy="290" r="84" fill="#0f172a" stroke="url(#goldGrad)" stroke-width="8" filter="url(#shadow)" />
+  <circle cx="256" cy="290" r="64" fill="url(#steelGrad)" stroke="#475569" stroke-width="3" />
+
+  <!-- Dial Ticks -->
+  <line x1="256" y1="214" x2="256" y2="226" stroke="#f59e0b" stroke-width="4" stroke-linecap="round" />
+  <line x1="256" y1="354" x2="256" y2="366" stroke="#f59e0b" stroke-width="4" stroke-linecap="round" />
+  <line x1="180" y1="290" x2="192" y2="290" stroke="#f59e0b" stroke-width="4" stroke-linecap="round" />
+  <line x1="320" y1="290" x2="332" y2="290" stroke="#f59e0b" stroke-width="4" stroke-linecap="round" />
+
+  <line x1="202" y1="236" x2="211" y2="245" stroke="#f59e0b" stroke-width="3" stroke-linecap="round" />
+  <line x1="301" y1="335" x2="310" y2="344" stroke="#f59e0b" stroke-width="3" stroke-linecap="round" />
+  <line x1="202" y1="344" x2="211" y2="335" stroke="#f59e0b" stroke-width="3" stroke-linecap="round" />
+  <line x1="301" y1="245" x2="310" y2="236" stroke="#f59e0b" stroke-width="3" stroke-linecap="round" />
+
+  <!-- 3-Spoke Vault Wheel Handle -->
+  <g transform="rotate(25 256 290)">
+    <line x1="256" y1="228" x2="256" y2="352" stroke="url(#goldGrad)" stroke-width="12" stroke-linecap="round" />
+    <line x1="194" y1="290" x2="318" y2="290" stroke="url(#goldGrad)" stroke-width="12" stroke-linecap="round" />
+    
+    <!-- Central Dial Center Cap -->
+    <circle cx="256" cy="290" r="28" fill="url(#goldGrad)" />
+    <circle cx="256" cy="290" r="14" fill="#0f172a" />
+    <circle cx="256" cy="290" r="6" fill="#38bdf8" />
+  </g>
+
+  <!-- Royal Crown on Top of the Vault (Kerajaan) -->
+  <g filter="url(#shadow)">
+    <!-- Crown Base Band -->
+    <rect x="186" y="112" width="140" height="18" rx="6" fill="url(#goldGrad)" />
+    
+    <!-- Crown Spikes -->
+    <path d="M 186 112 
+             L 168 62 
+             L 214 84 
+             L 256 42 
+             L 298 84 
+             L 344 62 
+             L 326 112 Z" 
+          fill="url(#goldGrad)" />
+
+    <!-- Crown Jewels / Gems -->
+    <circle cx="168" cy="58" r="8" fill="#38bdf8" stroke="#ffffff" stroke-width="2" />
+    <circle cx="256" cy="38" r="11" fill="#f43f5e" stroke="#ffffff" stroke-width="2.5" />
+    <circle cx="344" cy="58" r="8" fill="#38bdf8" stroke="#ffffff" stroke-width="2" />
+
+    <circle cx="214" cy="121" r="4.5" fill="#10b981" />
+    <circle cx="256" cy="121" r="5.5" fill="#f43f5e" />
+    <circle cx="298" cy="121" r="4.5" fill="#10b981" />
+  </g>
+
+  <!-- Sparkle Accents -->
+  <path d="M 390 100 Q 390 115 375 115 Q 390 115 390 130 Q 390 115 405 115 Q 390 115 390 100 Z" fill="#fef08a" />
+  <path d="M 115 220 Q 115 230 105 230 Q 115 230 115 240 Q 115 230 125 230 Q 115 230 115 220 Z" fill="#fef08a" />
+</svg>

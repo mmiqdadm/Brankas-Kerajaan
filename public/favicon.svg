@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e1b4b" />
+      <stop offset="50%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#020617" />
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="25%" stop-color="#f59e0b" />
+      <stop offset="60%" stop-color="#d97706" />
+      <stop offset="100%" stop-color="#78350f" />
+    </linearGradient>
+    <linearGradient id="steelGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#475569" />
+      <stop offset="50%" stop-color="#334155" />
+      <stop offset="100%" stop-color="#1e293b" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)" />
+  <rect x="16" y="16" width="480" height="480" rx="98" fill="none" stroke="url(#goldGrad)" stroke-width="4" stroke-opacity="0.4" />
+  <rect x="76" y="130" width="360" height="320" rx="44" fill="url(#steelGrad)" stroke="url(#goldGrad)" stroke-width="8" />
+  <rect x="100" y="154" width="312" height="272" rx="32" fill="#1e293b" stroke="#64748b" stroke-width="3" />
+  <circle cx="124" cy="178" r="8" fill="url(#goldGrad)" />
+  <circle cx="388" cy="178" r="8" fill="url(#goldGrad)" />
+  <circle cx="124" cy="402" r="8" fill="url(#goldGrad)" />
+  <circle cx="388" cy="402" r="8" fill="url(#goldGrad)" />
+  <circle cx="256" cy="290" r="84" fill="#0f172a" stroke="url(#goldGrad)" stroke-width="8" />
+  <circle cx="256" cy="290" r="64" fill="url(#steelGrad)" stroke="#475569" stroke-width="3" />
+  <g transform="rotate(25 256 290)">
+    <line x1="256" y1="228" x2="256" y2="352" stroke="url(#goldGrad)" stroke-width="12" stroke-linecap="round" />
+    <line x1="194" y1="290" x2="318" y2="290" stroke="url(#goldGrad)" stroke-width="12" stroke-linecap="round" />
+    <circle cx="256" cy="290" r="28" fill="url(#goldGrad)" />
+    <circle cx="256" cy="290" r="14" fill="#0f172a" />
+    <circle cx="256" cy="290" r="6" fill="#38bdf8" />
+  </g>
+  <g>
+    <rect x="186" y="112" width="140" height="18" rx="6" fill="url(#goldGrad)" />
+    <path d="M 186 112 L 168 62 L 214 84 L 256 42 L 298 84 L 344 62 L 326 112 Z" fill="url(#goldGrad)" />
+    <circle cx="168" cy="58" r="8" fill="#38bdf8" stroke="#ffffff" stroke-width="2" />
+    <circle cx="256" cy="38" r="11" fill="#f43f5e" stroke="#ffffff" stroke-width="2.5" />
+    <circle cx="344" cy="58" r="8" fill="#38bdf8" stroke="#ffffff" stroke-width="2" />
+  </g>
+  <path d="M 390 100 Q 390 115 375 115 Q 390 115 390 130 Q 390 115 405 115 Q 390 115 390 100 Z" fill="#fef08a" />
+</svg>

@@ -3,6 +3,7 @@ import { useFinancial } from '../../context/FinancialContext';
 import { formatRupiah, formatShortRupiah } from '../../utils/formatters';
 import { IconRenderer } from '../Common/IconRenderer';
 import { CurrencyInput } from '../Common/CurrencyInput';
+import { AccountHistoryModal } from '../Modals/AccountHistoryModal';
 import { Wallet, BankAccount } from '../../types';
 import {
   Building2,
@@ -37,6 +38,17 @@ export const WalletsAndBanksTab: React.FC = () => {
     setIsTransferModalOpen,
     requestConfirm,
   } = useFinancial();
+
+  // Modal for account transaction history
+  const [historyModalState, setHistoryModalState] = useState<{
+    isOpen: boolean;
+    accountId: string | null;
+    accountType: 'wallet' | 'bank' | null;
+  }>({
+    isOpen: false,
+    accountId: null,
+    accountType: null,
+  });
 
   // Modals for add/edit bank & pocket
   const [isBankModalOpen, setIsBankModalOpen] = useState(false);
@@ -274,7 +286,9 @@ export const WalletsAndBanksTab: React.FC = () => {
           {banks.map((bank) => (
             <div
               key={bank.id}
-              className="p-5 rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/70 shadow-sm relative overflow-hidden flex flex-col justify-between group"
+              onClick={() => setHistoryModalState({ isOpen: true, accountId: bank.id, accountType: 'bank' })}
+              className="p-5 rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/70 shadow-sm relative overflow-hidden flex flex-col justify-between group cursor-pointer hover:border-blue-500/70 dark:hover:border-blue-500/70 hover:shadow-md transition-all active:scale-[0.99]"
+              title="Klik untuk melihat histori transaksi rekening ini"
             >
               <div className="flex items-start justify-between gap-3 mb-4">
                 <div className="flex items-center gap-3">
@@ -302,7 +316,8 @@ export const WalletsAndBanksTab: React.FC = () => {
                 {/* Edit / Delete / Reset actions */}
                 <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                   <button
-                    onClick={() => {
+                    onClick={(e) => {
+                      e.stopPropagation();
                       requestConfirm({
                         title: 'Reset Saldo Rekening?',
                         message: `Apakah Anda yakin ingin me-reset saldo rekening "${bank.name}" (${formatRupiah(bank.balance)}) menjadi Rp 0?`,
@@ -317,7 +332,10 @@ export const WalletsAndBanksTab: React.FC = () => {
                     <RotateCcw className="w-3.5 h-3.5" />
                   </button>
                   <button
-                    onClick={() => handleOpenEditBank(bank)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenEditBank(bank);
+                    }}
                     className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
                     title="Ubah Rekening"
                   >
@@ -325,7 +343,8 @@ export const WalletsAndBanksTab: React.FC = () => {
                   </button>
                   {banks.length > 1 && (
                     <button
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
                         requestConfirm({
                           title: 'Hapus Rekening Bank?',
                           message: `Apakah Anda yakin ingin menghapus rekening "${bank.name}" (${formatRupiah(bank.balance)})?`,
@@ -352,11 +371,10 @@ export const WalletsAndBanksTab: React.FC = () => {
                 </p>
               </div>
 
-              {bank.notes && (
-                <p className="text-xs text-slate-400 mt-3 pt-3 border-t border-slate-100 dark:border-slate-700/50">
-                  {bank.notes}
-                </p>
-              )}
+              <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-700/50 flex items-center justify-between text-[11px] text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                <span className="truncate">{bank.notes || 'Rekening aktif'}</span>
+                <span className="font-semibold shrink-0 ml-2">Histori Transaksi &gt;</span>
+              </div>
             </div>
           ))}
         </div>
@@ -396,7 +414,9 @@ export const WalletsAndBanksTab: React.FC = () => {
             return (
               <div
                 key={w.id}
-                className="p-5 rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/70 shadow-sm relative overflow-hidden flex flex-col justify-between group"
+                onClick={() => setHistoryModalState({ isOpen: true, accountId: w.id, accountType: 'wallet' })}
+                className="p-5 rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/70 shadow-sm relative overflow-hidden flex flex-col justify-between group cursor-pointer hover:border-emerald-500/70 dark:hover:border-emerald-500/70 hover:shadow-md transition-all active:scale-[0.99]"
+                title="Klik untuk melihat histori transaksi kantong ini"
               >
                 <div>
                   <div className="flex items-start justify-between gap-3 mb-3">
@@ -420,7 +440,8 @@ export const WalletsAndBanksTab: React.FC = () => {
                     {/* Edit / Delete / Reset actions */}
                     <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                       <button
-                        onClick={() => {
+                        onClick={(e) => {
+                          e.stopPropagation();
                           requestConfirm({
                             title: 'Reset Saldo Kantong?',
                             message: `Apakah Anda yakin ingin me-reset saldo kantong "${w.name}" (${formatRupiah(w.balance)}) menjadi Rp 0?`,
@@ -435,7 +456,10 @@ export const WalletsAndBanksTab: React.FC = () => {
                         <RotateCcw className="w-3.5 h-3.5" />
                       </button>
                       <button
-                        onClick={() => handleOpenEditWallet(w)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenEditWallet(w);
+                        }}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
                         title="Ubah Kantong"
                       >
@@ -443,7 +467,8 @@ export const WalletsAndBanksTab: React.FC = () => {
                       </button>
                       {wallets.length > 1 && (
                         <button
-                          onClick={() => {
+                          onClick={(e) => {
+                            e.stopPropagation();
                             requestConfirm({
                               title: 'Hapus Kantong Belanja?',
                               message: `Apakah Anda yakin ingin menghapus kantong "${w.name}" (${formatRupiah(w.balance)})?`,
@@ -489,11 +514,10 @@ export const WalletsAndBanksTab: React.FC = () => {
                   )}
                 </div>
 
-                {w.description && (
-                  <p className="text-xs text-slate-400 mt-2 truncate">
-                    {w.description}
-                  </p>
-                )}
+                <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-700/50 flex items-center justify-between text-[11px] text-slate-400 group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+                  <span className="truncate">{w.description || 'Kantong pos anggaran'}</span>
+                  <span className="font-semibold shrink-0 ml-2">Histori Transaksi &gt;</span>
+                </div>
               </div>
             );
           })}
@@ -771,6 +795,24 @@ export const WalletsAndBanksTab: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Account Transaction History Modal */}
+      <AccountHistoryModal
+        isOpen={historyModalState.isOpen}
+        onClose={() => setHistoryModalState({ isOpen: false, accountId: null, accountType: null })}
+        accountId={historyModalState.accountId}
+        accountType={historyModalState.accountType}
+        onOpenEditAccount={() => {
+          if (historyModalState.accountType === 'bank') {
+            const b = banks.find((item) => item.id === historyModalState.accountId);
+            if (b) handleOpenEditBank(b);
+          } else {
+            const w = wallets.find((item) => item.id === historyModalState.accountId);
+            if (w) handleOpenEditWallet(w);
+          }
+          setHistoryModalState({ isOpen: false, accountId: null, accountType: null });
+        }}
+      />
 
     </div>
   );

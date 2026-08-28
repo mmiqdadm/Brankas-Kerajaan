@@ -63,6 +63,7 @@ interface FinancialContextType {
   isSettingsOpen: boolean;
   editingTransaction: Transaction | null;
   selectedReceiptScanData: any | null;
+  txPreset: { type?: 'expense' | 'income' | 'transfer'; sourceType?: 'wallet' | 'bank'; sourceId?: string; targetId?: string } | null;
 
   // Actions - Core Modals
   setIsAddTxModalOpen: (open: boolean) => void;
@@ -73,6 +74,8 @@ interface FinancialContextType {
   setIsSettingsOpen: (open: boolean) => void;
   setEditingTransaction: (tx: Transaction | null) => void;
   setSelectedReceiptScanData: (data: any | null) => void;
+  setTxPreset: (preset: { type?: 'expense' | 'income' | 'transfer'; sourceType?: 'wallet' | 'bank'; sourceId?: string; targetId?: string } | null) => void;
+  openAddTxWithPreset: (preset: { type?: 'expense' | 'income' | 'transfer'; sourceType?: 'wallet' | 'bank'; sourceId?: string; targetId?: string }) => void;
   toggleDarkMode: () => void;
   togglePrivacyMode: () => void;
   unlockApp: (pin: string) => boolean;
@@ -288,6 +291,23 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
   const [selectedReceiptScanData, setSelectedReceiptScanData] = useState<any | null>(null);
+  const [txPreset, setTxPreset] = useState<{
+    type?: 'expense' | 'income' | 'transfer';
+    sourceType?: 'wallet' | 'bank';
+    sourceId?: string;
+    targetId?: string;
+  } | null>(null);
+
+  const openAddTxWithPreset = (preset: {
+    type?: 'expense' | 'income' | 'transfer';
+    sourceType?: 'wallet' | 'bank';
+    sourceId?: string;
+    targetId?: string;
+  }) => {
+    setEditingTransaction(null);
+    setTxPreset(preset);
+    setIsAddTxModalOpen(true);
+  };
 
   // Sync state
   const [isSyncing, setIsSyncing] = useState(false);
@@ -719,6 +739,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
 
     setTransactions((prev) => [newTx, ...prev]);
+    markUserAction();
     showToast(
       newTx.type === 'expense'
         ? `✅ Pengeluaran ${newTx.description} (${formatRupiah(newTx.amount)}) dicatat`
@@ -788,6 +809,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
 
     // Prepend all new transactions
     setTransactions((prev) => [...createdTxs, ...prev]);
+    markUserAction();
     showToast(`🧾 ${createdTxs.length} item struk belanja berhasil dicatat!`, 'success');
 
     return { success: true, count: createdTxs.length };
@@ -857,6 +879,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
 
     setTransactions((prev) => prev.map((t) => (t.id === id ? merged : t)));
+    markUserAction();
     showToast('Transaksi berhasil diperbarui', 'success');
     return { success: true };
   };
@@ -894,6 +917,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
 
     setTransactions((prev) => prev.filter((t) => t.id !== id));
+    markUserAction();
     showToast('🗑️ Transaksi telah dihapus', 'info');
   };
 
@@ -1306,6 +1330,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     isSettingsOpen,
     editingTransaction,
     selectedReceiptScanData,
+    txPreset,
 
     setIsAddTxModalOpen,
     setIsTransferModalOpen,
@@ -1315,6 +1340,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     setIsSettingsOpen,
     setEditingTransaction,
     setSelectedReceiptScanData,
+    setTxPreset,
+    openAddTxWithPreset,
     toggleDarkMode,
     togglePrivacyMode,
     unlockApp,

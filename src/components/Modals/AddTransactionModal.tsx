@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useFinancial } from '../../context/FinancialContext';
-import { formatShortRupiah } from '../../utils/formatters';
+import { formatRupiah, formatShortRupiah } from '../../utils/formatters';
 import { IconRenderer } from '../Common/IconRenderer';
 import { CurrencyInput } from '../Common/CurrencyInput';
 import { compressImageFile } from '../../utils/imageCompressor';
@@ -17,6 +17,7 @@ import {
   Tag,
   Check,
   Loader2,
+  Trash2,
 } from 'lucide-react';
 
 export const AddTransactionModal: React.FC = () => {
@@ -25,12 +26,16 @@ export const AddTransactionModal: React.FC = () => {
     setIsAddTxModalOpen,
     editingTransaction,
     setEditingTransaction,
+    txPreset,
+    setTxPreset,
     categories,
     wallets,
     banks,
     profile,
     addTransaction,
     updateTransaction,
+    deleteTransaction,
+    requestConfirm,
   } = useFinancial();
 
   const [type, setType] = useState<'expense' | 'income' | 'transfer'>('expense');
@@ -66,13 +71,17 @@ export const AddTransactionModal: React.FC = () => {
       setNotes(editingTransaction.notes || '');
       setReceiptImage(editingTransaction.receiptImage);
     } else {
-      setType('expense');
+      const initialType = txPreset?.type || 'expense';
+      const initialSourceType = txPreset?.sourceType || 'wallet';
+      const initialSourceId = txPreset?.sourceId || (initialSourceType === 'bank' ? banks[0]?.id || '' : wallets[0]?.id || '');
+
+      setType(initialType);
       setAmount('');
       setDescription('');
-      const defaultExpCat = categories.find((c) => c.type === 'expense');
-      setCategoryId(defaultExpCat ? defaultExpCat.id : categories[0]?.id || '');
-      setSourceType('wallet');
-      setSourceId(wallets[0]?.id || '');
+      const defaultCat = categories.find((c) => c.type === (initialType === 'transfer' ? 'expense' : initialType));
+      setCategoryId(defaultCat ? defaultCat.id : categories[0]?.id || '');
+      setSourceType(initialSourceType);
+      setSourceId(initialSourceId);
       setDestinationSourceType('wallet');
       setDestinationSourceId(wallets[1]?.id || wallets[0]?.id || '');
       setDate(new Date().toISOString().split('T')[0]);
@@ -81,7 +90,7 @@ export const AddTransactionModal: React.FC = () => {
       setReceiptImage(undefined);
     }
     setErrorMessage('');
-  }, [isAddTxModalOpen, editingTransaction, categories, wallets, banks, profile]);
+  }, [isAddTxModalOpen, editingTransaction, txPreset, categories, wallets, banks, profile]);
 
   // Filter categories by type
   const availableCategories = categories.filter((c) => {
@@ -211,13 +220,22 @@ export const AddTransactionModal: React.FC = () => {
 
     setIsAddTxModalOpen(false);
     setEditingTransaction(null);
+    setTxPreset(null);
   };
 
   if (!isAddTxModalOpen) return null;
 
   return (
     <div id="add-tx-modal-overlay" className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/70 backdrop-blur-sm">
-      <div id="add-tx-modal-content" className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col max-h-[92dvh] sm:max-h-[90vh] overflow-hidden animate-fadeIn">
+      <div
+        className="fixed inset-0"
+        onClick={() => {
+          setIsAddTxModalOpen(false);
+          setEditingTransaction(null);
+          setTxPreset(null);
+        }}
+      />
+      <div id="add-tx-modal-content" className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col max-h-[92dvh] sm:max-h-[90vh] overflow-hidden animate-fadeIn relative z-10">
         
         {/* Fixed Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800 shrink-0 bg-white dark:bg-slate-900">
@@ -234,6 +252,7 @@ export const AddTransactionModal: React.FC = () => {
             onClick={() => {
               setIsAddTxModalOpen(false);
               setEditingTransaction(null);
+              setTxPreset(null);
             }}
             className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-all"
             aria-label="Tutup"
@@ -571,7 +590,30 @@ export const AddTransactionModal: React.FC = () => {
 
           {/* Fixed Footer Buttons */}
           <div className="flex items-center justify-between px-5 py-4 border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
-            <div>
+            <div className="flex items-center gap-2">
+              {editingTransaction && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    requestConfirm({
+                      title: 'Hapus Transaksi?',
+                      message: `Apakah Anda yakin ingin menghapus catatan "${editingTransaction.description}" (${formatRupiah(editingTransaction.amount)})? Saldo akun serta data di Ringkasan & Analitik akan otomatis disesuaikan.`,
+                      confirmLabel: 'Hapus Transaksi',
+                      isDestructive: true,
+                      onConfirm: () => {
+                        deleteTransaction(editingTransaction.id);
+                        setIsAddTxModalOpen(false);
+                        setEditingTransaction(null);
+                        setTxPreset(null);
+                      },
+                    });
+                  }}
+                  className="px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-1.5 transition-colors border border-rose-200 dark:border-rose-900/60"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Hapus Transaksi</span>
+                </button>
+              )}
               {isCompressingImg && (
                 <span className="text-[11px] text-amber-500 flex items-center gap-1 font-medium">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" /> Mengompres foto...
@@ -584,6 +626,7 @@ export const AddTransactionModal: React.FC = () => {
                 onClick={() => {
                   setIsAddTxModalOpen(false);
                   setEditingTransaction(null);
+                  setTxPreset(null);
                 }}
                 className="px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
               >

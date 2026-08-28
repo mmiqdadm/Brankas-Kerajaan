@@ -27,7 +27,7 @@ import {
   generateInitialTransactions,
 } from '../utils/mockInitialData';
 import { calculateCyclePeriod, toDateInputValue, formatRupiah } from '../utils/formatters';
-import { mergeHouseholdData } from '../utils/syncMerger';
+import { mergeHouseholdData, SyncPayload } from '../utils/syncMerger';
 
 interface FinancialContextType {
   // Core Data
@@ -142,8 +142,9 @@ interface FinancialContextType {
   forecastRemainingBalance: number;
   filteredTransactions: Transaction[];
 
-  // Cloud Sync
+  // Cloud Sync (Server-Authoritative)
   syncWithCloud: (isManual?: boolean) => Promise<{ success: boolean; message: string }>;
+  ensureFreshServerData: () => Promise<void>;
   isSyncing: boolean;
   lastSyncTime: number | null;
   resetAllData: () => void;
@@ -312,16 +313,34 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   // Sync state
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState<number | null>(profile.syncLastUpdated || null);
-  const ignorePushUntilRef = useRef<number>(0);
-  const lastUserActionTimeRef = useRef<number>(0);
   const lastKnownSyncTimeRef = useRef<number>(profile.syncLastUpdated || 0);
   const pushDebounceTimerRef = useRef<any>(null);
 
-  // Helper to mark when a user explicitly created/updated/deleted an item on this device
-  const markUserAction = () => {
-    lastUserActionTimeRef.current = Date.now();
-    ignorePushUntilRef.current = 0; // Allow immediate debounced push
-  };
+  // Reference holding the absolute latest state of financial collections
+  const latestStateRef = useRef({
+    transactions,
+    categories,
+    wallets,
+    banks,
+    bills,
+    cycleConfig,
+    budgetThresholds,
+    profile,
+  });
+
+  // Keep latestStateRef in sync
+  useEffect(() => {
+    latestStateRef.current = {
+      transactions,
+      categories,
+      wallets,
+      banks,
+      bills,
+      cycleConfig,
+      budgetThresholds,
+      profile,
+    };
+  }, [transactions, categories, wallets, banks, bills, cycleConfig, budgetThresholds, profile]);
 
   // Synchronize with LocalStorage
   useEffect(() => {
@@ -356,177 +375,195 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     localStorage.setItem(`${LOCAL_STORAGE_KEY}_profile`, JSON.stringify(profile));
   }, [profile]);
 
-  // AUTO PUSH: Automatically push any change to Cloud Hub when Room Code is set
-  useEffect(() => {
-    if (!profile.syncRoomCode) return;
-
-    // CRITICAL: If this state update was triggered by an incoming remote sync, DO NOT push it back!
-    if (Date.now() < ignorePushUntilRef.current) {
-      return;
-    }
+  /**
+   * MUTATION-DRIVEN PUSH TO SERVER:
+   * Only called when a user intentionally creates, edits, deletes, or resets data.
+   * NEVER called on initial mount or background standby polling!
+   */
+  const markUserActionAndPush = (overridePayload?: Partial<SyncPayload>) => {
+    const roomCode = profile.syncRoomCode;
+    if (!roomCode) return;
 
     if (pushDebounceTimerRef.current) {
       clearTimeout(pushDebounceTimerRef.current);
     }
 
     pushDebounceTimerRef.current = setTimeout(async () => {
-      // Re-check lock before network flight
-      if (Date.now() < ignorePushUntilRef.current) return;
-
       try {
-        const payload = {
-          transactions,
-          categories,
-          wallets,
-          banks,
-          bills,
-          cycleConfig,
-          budgetThresholds,
-          profile: { ...profile, syncLastUpdated: Date.now() },
-          updatedAt: Date.now(),
+        setIsSyncing(true);
+        const now = Date.now();
+        const cur = latestStateRef.current;
+        const payload: SyncPayload = {
+          transactions: overridePayload?.transactions !== undefined ? overridePayload.transactions : cur.transactions,
+          categories: overridePayload?.categories !== undefined ? overridePayload.categories : cur.categories,
+          wallets: overridePayload?.wallets !== undefined ? overridePayload.wallets : cur.wallets,
+          banks: overridePayload?.banks !== undefined ? overridePayload.banks : cur.banks,
+          bills: overridePayload?.bills !== undefined ? overridePayload.bills : cur.bills,
+          cycleConfig: overridePayload?.cycleConfig !== undefined ? overridePayload.cycleConfig : cur.cycleConfig,
+          budgetThresholds: overridePayload?.budgetThresholds !== undefined ? overridePayload.budgetThresholds : cur.budgetThresholds,
+          profile: { ...(cur.profile || {}), syncLastUpdated: now },
+          updatedAt: now,
+          sender: cur.profile?.partner1Name || 'Pengguna',
         };
 
         const res = await fetch('/api/sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            roomCode: profile.syncRoomCode,
+            roomCode,
             pinHash: profile.pinCode || '',
             payload,
             sender: profile.partner1Name || 'Pengguna',
           }),
         });
 
-        const contentType = res.headers.get('content-type') || '';
-        if (contentType.includes('application/json')) {
+        if (res.ok) {
           const resData = await res.json();
-          if (res.ok && resData.success) {
+          if (resData.success && resData.updatedAt) {
             lastKnownSyncTimeRef.current = resData.updatedAt;
             setLastSyncTime(resData.updatedAt);
           }
         }
       } catch (err) {
-        console.warn('Auto sync push error:', err);
+        console.warn('Sync push error:', err);
+      } finally {
+        setIsSyncing(false);
       }
-    }, 700);
+    }, 250);
+  };
 
-    return () => {
-      if (pushDebounceTimerRef.current) {
-        clearTimeout(pushDebounceTimerRef.current);
+  // Helper alias to trigger mutation push to server
+  const markUserAction = (overridePayload?: Partial<SyncPayload>) => {
+    markUserActionAndPush(overridePayload);
+  };
+
+  /**
+   * PULL FROM SERVER (SERVER-AUTHORITATIVE):
+   * Strictly pulls and adopts server state. NEVER pushes back.
+   * If server has data, it replaces local state with server state.
+   */
+  const pullFromServerAuthoritative = async (isStartup: boolean = false): Promise<boolean> => {
+    const roomCode = profile.syncRoomCode;
+    if (!roomCode) return false;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
+    if (!isStartup && typeof document !== 'undefined' && document.hidden) return false;
+
+    try {
+      const pinQuery = profile.pinCode ? `?pinHash=${encodeURIComponent(profile.pinCode)}` : '';
+      const res = await fetch(`/api/sync/pull/${encodeURIComponent(roomCode)}${pinQuery}`);
+      if (!res.ok) return false;
+
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) return false;
+
+      const result = await res.json();
+      if (!result.success || !result.exists || !result.data) {
+        return false;
       }
-    };
-  }, [
-    transactions,
-    categories,
-    wallets,
-    banks,
-    bills,
-    cycleConfig,
-    budgetThresholds,
-    profile.syncRoomCode,
-    profile.pinCode,
-    profile.partner1Name,
-    profile.partner2Name,
-    profile.childName,
-  ]);
 
-  // LIVE BACKGROUND POLLING: Poll cloud room adaptively (checks visibility & online status)
+      const remoteTime = Number(result.updatedAt || 0);
+      const localTime = lastKnownSyncTimeRef.current || 0;
+
+      // On startup or when remote is newer
+      if (isStartup || remoteTime > localTime) {
+        const cur = latestStateRef.current;
+        const localPayload: SyncPayload = {
+          transactions: cur.transactions,
+          categories: cur.categories,
+          wallets: cur.wallets,
+          banks: cur.banks,
+          bills: cur.bills,
+          cycleConfig: cur.cycleConfig,
+          budgetThresholds: cur.budgetThresholds,
+          profile: cur.profile,
+          updatedAt: localTime,
+        };
+
+        const { merged, newCountFromPartner, wasRemoteAuthoritative } = mergeHouseholdData(localPayload, result.data);
+        const d = merged as any;
+
+        if (d.transactions) setTransactions(d.transactions);
+        if (d.categories) setCategories(d.categories);
+        if (d.wallets) setWallets(d.wallets);
+        if (d.banks) setBanks(d.banks);
+        if (d.bills) setBills(d.bills);
+        if (d.cycleConfig) setCycleConfig(d.cycleConfig);
+        if (d.budgetThresholds) setBudgetThresholds(d.budgetThresholds);
+        if (d.profile) {
+          setProfile((prev) => ({
+            ...prev,
+            ...d.profile,
+            syncLastUpdated: remoteTime,
+          }));
+        }
+
+        // Write directly to localStorage so storage is instantly refreshed
+        localStorage.setItem(`${LOCAL_STORAGE_KEY}_tx`, JSON.stringify(d.transactions || []));
+        localStorage.setItem(`${LOCAL_STORAGE_KEY}_wallets`, JSON.stringify(d.wallets || []));
+        localStorage.setItem(`${LOCAL_STORAGE_KEY}_banks`, JSON.stringify(d.banks || []));
+        localStorage.setItem(`${LOCAL_STORAGE_KEY}_bills`, JSON.stringify(d.bills || []));
+        localStorage.setItem(`${LOCAL_STORAGE_KEY}_cats`, JSON.stringify(d.categories || []));
+
+        lastKnownSyncTimeRef.current = remoteTime;
+        setLastSyncTime(remoteTime);
+
+        if (!isStartup) {
+          if (newCountFromPartner > 0) {
+            showToast(`🔄 Data diselaraskan dengan server (${newCountFromPartner} transaksi mutakhir)`, 'info', 2500);
+          } else if (wasRemoteAuthoritative) {
+            showToast('🔄 Data realtime telah diselaraskan dengan server', 'info', 2000);
+          }
+        }
+        return true;
+      }
+      return false;
+    } catch (err) {
+      return false;
+    }
+  };
+
+  /**
+   * Pre-mutation sync: Call before user actions to guarantee working on the freshest server data
+   */
+  const ensureFreshServerData = async () => {
+    if (profile.syncRoomCode) {
+      await pullFromServerAuthoritative(false);
+    }
+  };
+
+  // LIVE BACKGROUND POLLING: Poll cloud room (PULL ONLY, NO PUSH)
   useEffect(() => {
     if (!profile.syncRoomCode) return;
 
     let isPolling = false;
-
-    const pollRemoteData = async () => {
-      // Don't poll if browser is offline or tab is hidden
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      if (typeof document !== 'undefined' && document.hidden) return;
+    const runPoll = async () => {
       if (isPolling) return;
-
       isPolling = true;
       try {
-        const roomCode = profile.syncRoomCode;
-        if (!roomCode) return;
-
-        const pinQuery = profile.pinCode ? `?pinHash=${encodeURIComponent(profile.pinCode)}` : '';
-        const res = await fetch(`/api/sync/pull/${encodeURIComponent(roomCode)}${pinQuery}`);
-        if (!res.ok) return;
-
-        const contentType = res.headers.get('content-type') || '';
-        if (!contentType.includes('application/json')) return;
-
-        const result = await res.json();
-        if (result.success && result.data && result.updatedAt) {
-          const remoteTime = Number(result.updatedAt);
-          const currentLocalTime = lastKnownSyncTimeRef.current || 0;
-
-          // If remote data is newer than what we have locally, merge and apply it instantly!
-          if (remoteTime > currentLocalTime) {
-            // LOCK auto-push for 4.0 seconds so React re-renders from state setting DO NOT push back!
-            ignorePushUntilRef.current = Date.now() + 4000;
-            lastKnownSyncTimeRef.current = remoteTime;
-            setLastSyncTime(remoteTime);
-
-            const localPayload = {
-              transactions,
-              categories,
-              wallets,
-              banks,
-              bills,
-              cycleConfig,
-              budgetThresholds,
-              profile,
-              updatedAt: currentLocalTime,
-            };
-
-            const { merged, newCountFromPartner, wasRemoteAuthoritative } = mergeHouseholdData(localPayload, result.data);
-            const d = merged as any;
-
-            if (d.transactions) setTransactions(d.transactions);
-            if (d.categories) setCategories(d.categories);
-            if (d.wallets) setWallets(d.wallets);
-            if (d.banks) setBanks(d.banks);
-            if (d.bills) setBills(d.bills);
-            if (d.cycleConfig) setCycleConfig(d.cycleConfig);
-            if (d.budgetThresholds) setBudgetThresholds(d.budgetThresholds);
-            if (d.profile) {
-              setProfile((prev) => ({
-                ...prev,
-                ...d.profile,
-                syncLastUpdated: remoteTime,
-              }));
-            }
-            if (newCountFromPartner > 0) {
-              showToast(`🔄 ${newCountFromPartner} transaksi baru dari pasangan diselaraskan`, 'info', 3000);
-            } else if (wasRemoteAuthoritative) {
-              showToast('🔄 Perubahan kantong/rekening dari pasangan diselaraskan', 'info', 2500);
-            }
-          }
-        }
-      } catch (err) {
-        // Silent catch for background live sync polling
+        await pullFromServerAuthoritative(false);
       } finally {
         isPolling = false;
       }
     };
 
-    // Immediate poll when mounted or room code changes
-    pollRemoteData();
+    // Immediate startup pull from server
+    pullFromServerAuthoritative(true);
 
-    // Periodic polling every 4.5 seconds
-    const interval = setInterval(pollRemoteData, 4500);
+    // Periodic polling every 5 seconds (standby auto-update)
+    const interval = setInterval(runPoll, 5000);
 
     // Also poll immediately when tab gains focus or becomes visible
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        pollRemoteData();
+        runPoll();
       }
     };
-    window.addEventListener('focus', pollRemoteData);
+    window.addEventListener('focus', runPoll);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       clearInterval(interval);
-      window.removeEventListener('focus', pollRemoteData);
+      window.removeEventListener('focus', runPoll);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [profile.syncRoomCode, profile.pinCode]);
@@ -1205,9 +1242,6 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
             finalPayload = mergeResult.merged as any;
             newCount = mergeResult.newCountFromPartner;
 
-            // Lock auto-push so React state updates don't fire an overlapping background push
-            ignorePushUntilRef.current = Date.now() + 4000;
-
             // Apply merged updates locally
             setTransactions(finalPayload.transactions);
             setCategories(finalPayload.categories);
@@ -1275,7 +1309,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   // Reset all data to factory defaults
   const resetAllData = () => {
-    setTransactions(generateInitialTransactions());
+    const initTxs = generateInitialTransactions();
+    setTransactions(initTxs);
     setCategories(DEFAULT_CATEGORIES);
     setWallets(DEFAULT_WALLETS);
     setBanks(DEFAULT_BANKS);
@@ -1285,18 +1320,49 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     setProfile(DEFAULT_PROFILE);
     setChatMessages([]);
     setAISummary(null);
-    showToast('Data dikembalikan ke pengaturan awal', 'info');
+
+    markUserActionAndPush({
+      transactions: initTxs,
+      categories: DEFAULT_CATEGORIES,
+      wallets: DEFAULT_WALLETS,
+      banks: DEFAULT_BANKS,
+      bills: DEFAULT_RECURRING_BILLS,
+      cycleConfig: DEFAULT_CYCLE_CONFIG,
+      budgetThresholds: DEFAULT_BUDGET_THRESHOLDS,
+      profile: DEFAULT_PROFILE,
+    });
+
+    showToast('Data dikembalikan ke pengaturan awal & diselaraskan ke server', 'info');
   };
 
   // Clear all transactions and zero all bank/wallet balances for real-life usage
   const clearAllTransactionsAndBalances = () => {
+    const nextWallets = wallets.map((w) => ({ ...w, balance: 0 }));
+    const nextBanks = banks.map((b) => ({ ...b, balance: 0 }));
+    const nextBills = bills.map((b) => ({ ...b, isPaidThisCycle: false, lastPaidDate: undefined }));
+
     setTransactions([]);
-    setWallets((prev) => prev.map((w) => ({ ...w, balance: 0 })));
-    setBanks((prev) => prev.map((b) => ({ ...b, balance: 0 })));
-    setBills((prev) => prev.map((b) => ({ ...b, isPaidThisCycle: false, lastPaidDate: undefined })));
+    setWallets(nextWallets);
+    setBanks(nextBanks);
+    setBills(nextBills);
     setChatMessages([]);
     setAISummary(null);
-    showToast('Semua transaksi dan saldo telah dikosongkan', 'info');
+
+    // Save directly to localStorage
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_tx`, JSON.stringify([]));
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_wallets`, JSON.stringify(nextWallets));
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_banks`, JSON.stringify(nextBanks));
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_bills`, JSON.stringify(nextBills));
+
+    // Immediately push to Server as Authoritative Zero State!
+    markUserActionAndPush({
+      transactions: [],
+      wallets: nextWallets,
+      banks: nextBanks,
+      bills: nextBills,
+    });
+
+    showToast('Semua transaksi dan saldo telah di-reset ke 0 & diselaraskan ke server', 'info');
   };
 
   const value: FinancialContextType = {
@@ -1397,6 +1463,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     filteredTransactions,
 
     syncWithCloud,
+    ensureFreshServerData,
     isSyncing,
     lastSyncTime,
     resetAllData,

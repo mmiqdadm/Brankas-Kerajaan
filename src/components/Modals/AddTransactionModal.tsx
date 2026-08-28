@@ -36,6 +36,7 @@ export const AddTransactionModal: React.FC = () => {
     updateTransaction,
     deleteTransaction,
     requestConfirm,
+    ensureFreshServerData,
   } = useFinancial();
 
   const [type, setType] = useState<'expense' | 'income' | 'transfer'>('expense');
@@ -56,6 +57,7 @@ export const AddTransactionModal: React.FC = () => {
   // Pre-fill or reset state when modal opens or editingTransaction changes
   useEffect(() => {
     if (!isAddTxModalOpen) return;
+    ensureFreshServerData();
 
     if (editingTransaction) {
       setType(editingTransaction.type);

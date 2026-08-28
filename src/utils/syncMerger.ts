@@ -1,19 +1,22 @@
 /**
- * Smart Household Financial Sync Merger (V2 - State Authoritative)
+ * Server-Authoritative Household Financial Sync Merger (V3)
  * 
- * Prinsip Sinkronisasi Multi-Perangkat Suami-Istri:
- * 1. TRANSAKSI (Append-Only Event Ledger):
- *    - Digabungkan berdasarkan ID unik.
- *    - Transaksi baru yang dicatat suami dan transaksi baru yang dicatat istri
- *      keduanya tetap ada dan tidak akan saling menghapus.
+ * Prinsip Sinkronisasi Multi-Perangkat (Server as Single Source of Truth):
+ * 1. SERVER-AUTHORITATIVE SNAPSHOT:
+ *    - Data di server adalah patokan kebenaran utama (Single Source of Truth).
+ *    - Jika server lebih baru (remoteTime >= localTime) atau device baru membuka tab:
+ *      Versi server MENGGANTIKAN versi lokal secara utuh (termasuk jika user me-reset
+ *      semua transaksi/saldo menjadi 0 di Device A, Device B akan otomatis ikut menjadi 0!).
  * 
- * 2. KANTONG (WALLETS), REKENING BANK (BANKS), TAGIHAN (BILLS), & KATEGORI (CATEGORIES):
- *    - Bersifat "Koleksi Deklaratif" (bisa diedit namanya, saldonya, atau dihapus).
- *    - JANGAN PERNAH di-union sembarangan! Union array menyebabkan kantong yang sudah
- *      dihapus hidup kembali (resurrection bug) atau menduplikasi diri.
- *    - Digunakan prinsip "Snapshot Terkini yang Berkuasa (Authoritative Snapshot)":
- *      Jika remote diperbarui lebih baru dari lokal, maka daftar remote menggantikan
- *      daftar lokal secara utuh. Sebaliknya jika lokal lebih baru, daftar lokal dipertahankan.
+ * 2. ANTI-RESURRECTION / ANTI-HANTU TRANSAKSI:
+ *    - Transaksi lokal lama yang dibuat SEBELUM remoteTime (createdAt <= remoteTime)
+ *      tetapi TIDAK ADA di server, TIDAK BOLEH dihidupkan kembali (karena berarti telah dihapus/di-reset).
+ *    - Hanya transaksi offline yang benar-benar baru dibuat di perangkat ini SETELAH remoteTime
+ *      (createdAt > remoteTime) yang akan dipertahankan.
+ * 
+ * 3. NO-PUSH ON STANDBY:
+ *    - Saat aplikasi dibuka atau berada dalam mode standby/polling, perangkat HANYA melakukan PULL
+ *      dan mengadopsi data server, tidak pernah melakukan push otomatis tanpa aksi user.
  */
 
 import { Transaction, Category, Wallet, BankAccount, RecurringBill, HouseholdProfile } from '../types';
@@ -35,106 +38,63 @@ export function mergeHouseholdData(
   local: SyncPayload,
   remote: SyncPayload
 ): { merged: SyncPayload; newCountFromPartner: number; wasRemoteAuthoritative: boolean } {
-  if (!remote || !Array.isArray(remote.transactions)) {
+  if (!remote) {
     return { merged: local, newCountFromPartner: 0, wasRemoteAuthoritative: false };
   }
-  if (!local || !Array.isArray(local.transactions)) {
-    return { merged: remote, newCountFromPartner: remote.transactions.length, wasRemoteAuthoritative: true };
+  if (!local) {
+    return { merged: remote, newCountFromPartner: (remote.transactions || []).length, wasRemoteAuthoritative: true };
   }
 
-  // 1. GABUNGKAN TRANSAKSI (Event Sourcing / Ledger Deduping)
-  const txMap = new Map<string, Transaction>();
-  let newCountFromPartner = 0;
+  const localTime = Number(local.profile?.syncLastUpdated || local.updatedAt || 0);
+  const remoteTime = Number(remote.profile?.syncLastUpdated || remote.updatedAt || 0);
 
-  // Masukkan transaksi lokal
-  (local.transactions || []).forEach((tx) => {
-    if (tx && tx.id) {
-      txMap.set(tx.id, tx);
-    }
-  });
+  // Remote (Server) berkuasa jika remoteTime >= localTime atau jika perangkat lokal belum pernah sync
+  const isRemoteAuthoritative = remoteTime >= localTime || localTime === 0;
 
-  // Gabungkan transaksi remote dari pasangan
-  (remote.transactions || []).forEach((tx) => {
-    if (tx && tx.id) {
-      if (!txMap.has(tx.id)) {
-        txMap.set(tx.id, tx);
-        newCountFromPartner++;
-      } else {
-        const localTx = txMap.get(tx.id)!;
-        const remoteTime = tx.updatedAt || tx.createdAt || 0;
-        const localTime = localTx.updatedAt || localTx.createdAt || 0;
-        if (remoteTime > localTime) {
-          txMap.set(tx.id, tx);
-        }
-      }
-    }
-  });
+  if (isRemoteAuthoritative) {
+    const remoteTxList = Array.isArray(remote.transactions) ? remote.transactions : [];
+    const remoteTxIds = new Set(remoteTxList.map((t) => t.id));
 
-  // Urutkan transaksi: tanggal terbaru & jam terbaru di atas
-  const mergedTransactions = Array.from(txMap.values()).sort((a, b) => {
-    const dateTimeA = `${a.date || ''} ${a.time || '00:00'}`;
-    const dateTimeB = `${b.date || ''} ${b.time || '00:00'}`;
-    if (dateTimeB !== dateTimeA) {
-      return dateTimeB.localeCompare(dateTimeA);
-    }
-    return (b.createdAt || 0) - (a.createdAt || 0);
-  });
+    // Hanya pertahankan transaksi lokal yang benar-benar baru dibuat secara offline SETELAH snapshot server
+    const genuineNewOfflineTxs = (local.transactions || []).filter(
+      (tx) => tx && tx.id && !remoteTxIds.has(tx.id) && (tx.createdAt || 0) > remoteTime
+    );
 
-  // 2. TENTUKAN WAKTU PEMBARUAN (Timestamp Resolution)
-  const localTime = local.profile?.syncLastUpdated || local.updatedAt || 0;
-  const remoteTime = remote.profile?.syncLastUpdated || remote.updatedAt || 0;
+    const mergedTransactions = [...genuineNewOfflineTxs, ...remoteTxList].sort((a, b) => {
+      const dateTimeA = `${a.date || ''} ${a.time || '00:00'}`;
+      const dateTimeB = `${b.date || ''} ${b.time || '00:00'}`;
+      if (dateTimeB !== dateTimeA) return dateTimeB.localeCompare(dateTimeA);
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
 
-  // Remote dianggap lebih baru jika memiliki selisih waktu positif
-  const isRemoteNewer = remoteTime > localTime;
+    const mergedPayload: SyncPayload = {
+      transactions: mergedTransactions,
+      categories: Array.isArray(remote.categories) ? remote.categories : (local.categories || []),
+      wallets: Array.isArray(remote.wallets) ? remote.wallets : (local.wallets || []),
+      banks: Array.isArray(remote.banks) ? remote.banks : (local.banks || []),
+      bills: Array.isArray(remote.bills) ? remote.bills : (local.bills || []),
+      cycleConfig: remote.cycleConfig || local.cycleConfig,
+      budgetThresholds: remote.budgetThresholds || local.budgetThresholds,
+      profile: {
+        ...(local.profile || {}),
+        ...(remote.profile || {}),
+        syncLastUpdated: remoteTime,
+      } as HouseholdProfile,
+      updatedAt: remoteTime,
+      sender: remote.sender,
+    };
 
-  // 3. KOLEKSI DEKLARATIF: Authoritative Snapshot (Mencegah Duplikasi / Hantu Kantong)
-  // Jika remote lebih baru (misal: istri baru saja menambah/mengedit/menghapus kantong),
-  // maka daftar kantong, bank, tagihan, dan kategori remote MENGGANTIKAN versi lokal secara utuh.
-  const mergedWallets = isRemoteNewer
-    ? (Array.isArray(remote.wallets) && remote.wallets.length > 0 ? remote.wallets : local.wallets)
-    : (Array.isArray(local.wallets) && local.wallets.length > 0 ? local.wallets : remote.wallets);
+    return {
+      merged: mergedPayload,
+      newCountFromPartner: remoteTxList.length,
+      wasRemoteAuthoritative: true,
+    };
+  }
 
-  const mergedBanks = isRemoteNewer
-    ? (Array.isArray(remote.banks) && remote.banks.length > 0 ? remote.banks : local.banks)
-    : (Array.isArray(local.banks) && local.banks.length > 0 ? local.banks : remote.banks);
-
-  const mergedBills = isRemoteNewer
-    ? (Array.isArray(remote.bills) ? remote.bills : local.bills)
-    : (Array.isArray(local.bills) ? local.bills : remote.bills);
-
-  const mergedCategories = isRemoteNewer
-    ? (Array.isArray(remote.categories) && remote.categories.length > 0 ? remote.categories : local.categories)
-    : (Array.isArray(local.categories) && local.categories.length > 0 ? local.categories : remote.categories);
-
-  const mergedCycleConfig = isRemoteNewer
-    ? (remote.cycleConfig || local.cycleConfig)
-    : (local.cycleConfig || remote.cycleConfig);
-
-  const mergedBudgetThresholds = isRemoteNewer
-    ? (remote.budgetThresholds || local.budgetThresholds)
-    : (local.budgetThresholds || remote.budgetThresholds);
-
-  const finalTimestamp = Math.max(localTime, remoteTime, Date.now());
-
-  const mergedPayload: SyncPayload = {
-    transactions: mergedTransactions,
-    categories: mergedCategories,
-    wallets: mergedWallets,
-    banks: mergedBanks,
-    bills: mergedBills,
-    cycleConfig: mergedCycleConfig,
-    budgetThresholds: mergedBudgetThresholds,
-    profile: {
-      ...(local.profile || {}),
-      ...(remote.profile || {}),
-      syncLastUpdated: finalTimestamp,
-    } as HouseholdProfile,
-    updatedAt: finalTimestamp,
-  };
-
+  // Jika lokal secara sah lebih baru (user baru saja melakukan mutasi transaksi di HP ini)
   return {
-    merged: mergedPayload,
-    newCountFromPartner,
-    wasRemoteAuthoritative: isRemoteNewer,
+    merged: local,
+    newCountFromPartner: 0,
+    wasRemoteAuthoritative: false,
   };
 }

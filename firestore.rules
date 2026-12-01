@@ -1,0 +1,147 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: members/{memberId}
+    // Fields: nama (string), domisili (string), pendidikan (string), pembinaan (string)
+    //
+    // Collection: admins/{adminId}
+    // Fields: username (string), name (string), passwordHash (string), role ('superadmin' | 'admin')
+    //
+    // Collection: events/{eventId}, event_attendances/{attendanceId}, settings/{settingId}
+    //
+    // Collection: brankas_rooms/{roomCode}
+    // Document ID: roomCode (string, 3..64 chars)
+    // Fields:
+    //   - roomCode: string (required, must match {roomCode}, 3..64 chars)
+    //   - pinHash: string (optional, 0..128 chars; immutable once set to non-empty)
+    //   - updatedAt: number (required, > 0)
+    //   - lastUpdatedBy: string (required, 1..100 chars)
+    //   - data: map (required) containing:
+    //     - transactions: list (required, max 5000 items)
+    //     - wallets: list (required, max 100 items)
+    //     - banks: list (required, max 100 items)
+    //     - bills: list (required, max 500 items)
+    //     - categories: list (required, max 200 items)
+    //     - cycleConfig: map (optional)
+    //     - budgetThresholds: map (optional)
+    //     - profile: map (optional)
+    //     - updatedAt: number (optional, > 0)
+    //     - sender: string (optional, 0..100 chars)
+    //
+    // ===============================================================
+
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Existing App Helper Functions & Collections (Preserved)
+    // ===============================================================
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128;
+    }
+
+    function isValidMember(data) {
+      return data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 150
+        && data.domisili is string && data.domisili.size() <= 100
+        && data.pendidikan is string && data.pendidikan.size() <= 50
+        && data.pembinaan is string && data.pembinaan.size() <= 50;
+    }
+
+    function isValidAdmin(data) {
+      return data.username is string && data.username.size() >= 3 && data.username.size() <= 50
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.passwordHash is string
+        && (data.role == 'superadmin' || data.role == 'admin');
+    }
+
+    // Members collection
+    match /members/{memberId} {
+      allow read: if true;
+      allow create, update: if isValidId(memberId) && isValidMember(request.resource.data);
+      allow delete: if isValidId(memberId);
+    }
+
+    // Admins collection
+    match /admins/{adminId} {
+      allow read: if true;
+      allow create, update: if isValidId(adminId) && isValidAdmin(request.resource.data);
+      allow delete: if isValidId(adminId);
+    }
+
+    // Events collection
+    match /events/{eventId} {
+      allow read: if true;
+      allow create, update, delete: if isValidId(eventId);
+    }
+
+    // Event Attendances collection
+    match /event_attendances/{attendanceId} {
+      allow read: if true;
+      allow create, update, delete: if isValidId(attendanceId);
+    }
+
+    // Settings collection (global tags and configuration)
+    match /settings/{settingId} {
+      allow read: if true;
+      allow create, update, delete: if isValidId(settingId);
+    }
+
+    // ===============================================================
+    // Brankas Kerajaan Helper Functions & Collection
+    // ===============================================================
+
+    function isValidRoomCode(roomCode) {
+      return roomCode is string && roomCode.size() >= 3 && roomCode.size() <= 64;
+    }
+
+    function isValidBrankasPayload(payload) {
+      return payload is map
+        && payload.keys().hasAll(['transactions', 'wallets', 'banks', 'bills', 'categories'])
+        && payload.keys().hasOnly([
+          'transactions', 'wallets', 'banks', 'bills', 'categories',
+          'cycleConfig', 'budgetThresholds', 'profile', 'updatedAt', 'sender'
+        ])
+        && payload.transactions is list && payload.transactions.size() <= 5000
+        && payload.wallets is list && payload.wallets.size() <= 100
+        && payload.banks is list && payload.banks.size() <= 100
+        && payload.bills is list && payload.bills.size() <= 500
+        && payload.categories is list && payload.categories.size() <= 200
+        && (!('cycleConfig' in payload) || payload.cycleConfig is map)
+        && (!('budgetThresholds' in payload) || payload.budgetThresholds is map)
+        && (!('profile' in payload) || payload.profile is map)
+        && (!('updatedAt' in payload) || (payload.updatedAt is number && payload.updatedAt > 0))
+        && (!('sender' in payload) || (payload.sender is string && payload.sender.size() <= 100));
+    }
+
+    function isValidBrankasRoom(docData, roomCode) {
+      return docData.keys().hasAll(['roomCode', 'updatedAt', 'lastUpdatedBy', 'data'])
+        && docData.keys().hasOnly(['roomCode', 'pinHash', 'updatedAt', 'lastUpdatedBy', 'data'])
+        && docData.roomCode is string
+        && docData.roomCode == roomCode
+        && docData.roomCode.size() >= 3 && docData.roomCode.size() <= 64
+        && (!('pinHash' in docData) || (docData.pinHash is string && docData.pinHash.size() <= 128))
+        && docData.updatedAt is number && docData.updatedAt > 0
+        && docData.lastUpdatedBy is string && docData.lastUpdatedBy.size() >= 1 && docData.lastUpdatedBy.size() <= 100
+        && isValidBrankasPayload(docData.data);
+    }
+
+    // Brankas Rooms collection (Room Code + optional PIN sync)
+    match /brankas_rooms/{roomCode} {
+      allow get: if isValidRoomCode(roomCode);
+      allow list: if false;
+      allow create: if isValidRoomCode(roomCode)
+        && isValidBrankasRoom(request.resource.data, roomCode);
+      allow update: if isValidRoomCode(roomCode)
+        && isValidBrankasRoom(request.resource.data, roomCode)
+        && (!('pinHash' in resource.data) || resource.data.pinHash == '' || ('pinHash' in request.resource.data && request.resource.data.pinHash == resource.data.pinHash));
+      allow delete: if false;
+    }
+  }
+}

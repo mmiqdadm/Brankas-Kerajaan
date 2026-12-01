@@ -28,6 +28,8 @@ import {
 } from '../utils/mockInitialData';
 import { calculateCyclePeriod, toDateInputValue, formatRupiah } from '../utils/formatters';
 import { mergeHouseholdData, SyncPayload } from '../utils/syncMerger';
+import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
+import { db, FIRESTORE_ROOMS_COLLECTION } from '../lib/firebase';
 
 interface FinancialContextType {
   // Core Data
@@ -376,13 +378,71 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   }, [profile]);
 
   /**
-   * MUTATION-DRIVEN PUSH TO SERVER:
+   * Helper: Strip undefined fields so Firestore setDoc never rejects objects
+   */
+  const sanitizeForFirestore = <T,>(obj: T): T => JSON.parse(JSON.stringify(obj));
+
+  /**
+   * Apply remote snapshot payload to React state & localStorage
+   */
+  const applyRemoteSnapshot = (remoteData: SyncPayload, remoteTime: number, showNotification: boolean) => {
+    const cur = latestStateRef.current;
+    const localTime = lastKnownSyncTimeRef.current || 0;
+    const localPayload: SyncPayload = {
+      transactions: cur.transactions,
+      categories: cur.categories,
+      wallets: cur.wallets,
+      banks: cur.banks,
+      bills: cur.bills,
+      cycleConfig: cur.cycleConfig,
+      budgetThresholds: cur.budgetThresholds,
+      profile: cur.profile,
+      updatedAt: localTime,
+    };
+
+    const { merged, newCountFromPartner, wasRemoteAuthoritative } = mergeHouseholdData(localPayload, remoteData);
+    const d = merged as any;
+
+    if (d.transactions) setTransactions(d.transactions);
+    if (d.categories) setCategories(d.categories);
+    if (d.wallets) setWallets(d.wallets);
+    if (d.banks) setBanks(d.banks);
+    if (d.bills) setBills(d.bills);
+    if (d.cycleConfig) setCycleConfig(d.cycleConfig);
+    if (d.budgetThresholds) setBudgetThresholds(d.budgetThresholds);
+    if (d.profile) {
+      setProfile((prev) => ({
+        ...prev,
+        ...d.profile,
+        syncLastUpdated: remoteTime,
+      }));
+    }
+
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_tx`, JSON.stringify(d.transactions || []));
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_wallets`, JSON.stringify(d.wallets || []));
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_banks`, JSON.stringify(d.banks || []));
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_bills`, JSON.stringify(d.bills || []));
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_cats`, JSON.stringify(d.categories || []));
+
+    lastKnownSyncTimeRef.current = remoteTime;
+    setLastSyncTime(remoteTime);
+
+    if (showNotification) {
+      if (newCountFromPartner > 0) {
+        showToast(`🔄 Data realtime tersinkron (${newCountFromPartner} transaksi)`, 'info', 2200);
+      } else if (wasRemoteAuthoritative) {
+        showToast('🔄 Perubahan terbaru dari pasangan tersinkron', 'info', 2000);
+      }
+    }
+  };
+
+  /**
+   * MUTATION-DRIVEN PUSH TO FIRESTORE:
    * Only called when a user intentionally creates, edits, deletes, or resets data.
-   * NEVER called on initial mount or background standby polling!
    */
   const markUserActionAndPush = (overridePayload?: Partial<SyncPayload>) => {
-    const roomCode = profile.syncRoomCode;
-    if (!roomCode) return;
+    const cleanCode = (profile.syncRoomCode || '').trim().toUpperCase();
+    if (!cleanCode || cleanCode.length < 3) return;
 
     if (pushDebounceTimerRef.current) {
       clearTimeout(pushDebounceTimerRef.current);
@@ -393,7 +453,9 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         setIsSyncing(true);
         const now = Date.now();
         const cur = latestStateRef.current;
-        const payload: SyncPayload = {
+        const senderName = (cur.profile?.partner1Name || 'Pengguna').trim().slice(0, 100) || 'Pengguna';
+
+        const payload: SyncPayload = sanitizeForFirestore({
           transactions: overridePayload?.transactions !== undefined ? overridePayload.transactions : cur.transactions,
           categories: overridePayload?.categories !== undefined ? overridePayload.categories : cur.categories,
           wallets: overridePayload?.wallets !== undefined ? overridePayload.wallets : cur.wallets,
@@ -403,169 +465,160 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           budgetThresholds: overridePayload?.budgetThresholds !== undefined ? overridePayload.budgetThresholds : cur.budgetThresholds,
           profile: { ...(cur.profile || {}), syncLastUpdated: now },
           updatedAt: now,
-          sender: cur.profile?.partner1Name || 'Pengguna',
-        };
-
-        const res = await fetch('/api/sync', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            roomCode,
-            pinHash: profile.pinCode || '',
-            payload,
-            sender: profile.partner1Name || 'Pengguna',
-          }),
+          sender: senderName,
         });
 
-        if (res.ok) {
-          const resData = await res.json();
-          if (resData.success && resData.updatedAt) {
-            lastKnownSyncTimeRef.current = resData.updatedAt;
-            setLastSyncTime(resData.updatedAt);
-          }
-        }
+        // Update local timestamp before writing so onSnapshot does not echo back
+        lastKnownSyncTimeRef.current = now;
+        setLastSyncTime(now);
+
+        const roomRef = doc(db, FIRESTORE_ROOMS_COLLECTION, cleanCode);
+        await setDoc(roomRef, {
+          roomCode: cleanCode,
+          pinHash: String(cur.profile?.pinCode || '').slice(0, 128),
+          updatedAt: now,
+          lastUpdatedBy: senderName,
+          data: payload,
+        });
       } catch (err) {
-        console.warn('Sync push error:', err);
+        console.warn('Firestore push error:', err);
       } finally {
         setIsSyncing(false);
       }
-    }, 250);
+    }, 200);
   };
 
-  // Helper alias to trigger mutation push to server
+  // Helper alias to trigger mutation push to Firestore
   const markUserAction = (overridePayload?: Partial<SyncPayload>) => {
     markUserActionAndPush(overridePayload);
   };
 
   /**
-   * PULL FROM SERVER (SERVER-AUTHORITATIVE):
-   * Strictly pulls and adopts server state. NEVER pushes back.
-   * If server has data, it replaces local state with server state.
-   */
-  const pullFromServerAuthoritative = async (isStartup: boolean = false): Promise<boolean> => {
-    const roomCode = profile.syncRoomCode;
-    if (!roomCode) return false;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
-    if (!isStartup && typeof document !== 'undefined' && document.hidden) return false;
-
-    try {
-      const sinceParam = !isStartup && lastKnownSyncTimeRef.current ? `&since=${lastKnownSyncTimeRef.current}` : '';
-      const pinParam = profile.pinCode ? `&pinHash=${encodeURIComponent(profile.pinCode)}` : '';
-      const res = await fetch(`/api/sync/pull/${encodeURIComponent(roomCode)}?v=1${pinParam}${sinceParam}`);
-      if (!res.ok) return false;
-
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) return false;
-
-      const result = await res.json();
-      if (!result.success || !result.exists || result.unchanged || !result.data) {
-        return false;
-      }
-
-      const remoteTime = Number(result.updatedAt || 0);
-      const localTime = lastKnownSyncTimeRef.current || 0;
-
-      // On startup or when remote is newer
-      if (isStartup || remoteTime > localTime) {
-        const cur = latestStateRef.current;
-        const localPayload: SyncPayload = {
-          transactions: cur.transactions,
-          categories: cur.categories,
-          wallets: cur.wallets,
-          banks: cur.banks,
-          bills: cur.bills,
-          cycleConfig: cur.cycleConfig,
-          budgetThresholds: cur.budgetThresholds,
-          profile: cur.profile,
-          updatedAt: localTime,
-        };
-
-        const { merged, newCountFromPartner, wasRemoteAuthoritative } = mergeHouseholdData(localPayload, result.data);
-        const d = merged as any;
-
-        if (d.transactions) setTransactions(d.transactions);
-        if (d.categories) setCategories(d.categories);
-        if (d.wallets) setWallets(d.wallets);
-        if (d.banks) setBanks(d.banks);
-        if (d.bills) setBills(d.bills);
-        if (d.cycleConfig) setCycleConfig(d.cycleConfig);
-        if (d.budgetThresholds) setBudgetThresholds(d.budgetThresholds);
-        if (d.profile) {
-          setProfile((prev) => ({
-            ...prev,
-            ...d.profile,
-            syncLastUpdated: remoteTime,
-          }));
-        }
-
-        // Write directly to localStorage so storage is instantly refreshed
-        localStorage.setItem(`${LOCAL_STORAGE_KEY}_tx`, JSON.stringify(d.transactions || []));
-        localStorage.setItem(`${LOCAL_STORAGE_KEY}_wallets`, JSON.stringify(d.wallets || []));
-        localStorage.setItem(`${LOCAL_STORAGE_KEY}_banks`, JSON.stringify(d.banks || []));
-        localStorage.setItem(`${LOCAL_STORAGE_KEY}_bills`, JSON.stringify(d.bills || []));
-        localStorage.setItem(`${LOCAL_STORAGE_KEY}_cats`, JSON.stringify(d.categories || []));
-
-        lastKnownSyncTimeRef.current = remoteTime;
-        setLastSyncTime(remoteTime);
-
-        if (!isStartup) {
-          if (newCountFromPartner > 0) {
-            showToast(`🔄 Data diselaraskan dengan server (${newCountFromPartner} transaksi mutakhir)`, 'info', 2500);
-          } else if (wasRemoteAuthoritative) {
-            showToast('🔄 Data realtime telah diselaraskan dengan server', 'info', 2000);
-          }
-        }
-        return true;
-      }
-      return false;
-    } catch (err) {
-      return false;
-    }
-  };
-
-  /**
-   * Pre-mutation sync: Call before user actions to guarantee working on the freshest server data
+   * Ensure fresh server data (kept for modal hooks compatibility; Firestore onSnapshot is already realtime)
    */
   const ensureFreshServerData = async () => {
-    if (profile.syncRoomCode) {
-      await pullFromServerAuthoritative(false);
+    const cleanCode = (profile.syncRoomCode || '').trim().toUpperCase();
+    if (!cleanCode || cleanCode.length < 3) return;
+    try {
+      const snap = await getDoc(doc(db, FIRESTORE_ROOMS_COLLECTION, cleanCode));
+      if (snap.exists()) {
+        const room = snap.data() as any;
+        const remoteTime = Number(room.updatedAt || 0);
+        if (remoteTime > (lastKnownSyncTimeRef.current || 0) && room.data) {
+          applyRemoteSnapshot(room.data, remoteTime, false);
+        }
+      }
+    } catch (err) {
+      // Silent fallback to local state
     }
   };
 
-  // LIVE BACKGROUND POLLING: Poll cloud room (PULL ONLY, NO PUSH)
+  // REALTIME FIRESTORE LISTENER (onSnapshot) + ZERO-DATA-LOSS AUTO-MIGRATION
   useEffect(() => {
-    if (!profile.syncRoomCode) return;
+    const cleanCode = (profile.syncRoomCode || '').trim().toUpperCase();
+    if (!cleanCode || cleanCode.length < 3) return;
 
-    let isPolling = false;
-    const runPoll = async () => {
-      if (isPolling) return;
-      isPolling = true;
-      try {
-        await pullFromServerAuthoritative(false);
-      } finally {
-        isPolling = false;
+    let isFirstSnapshot = true;
+    const roomRef = doc(db, FIRESTORE_ROOMS_COLLECTION, cleanCode);
+
+    const unsubscribe = onSnapshot(
+      roomRef,
+      async (docSnap) => {
+        // Ignore local optimistic pending writes
+        if (docSnap.metadata.hasPendingWrites) {
+          isFirstSnapshot = false;
+          return;
+        }
+
+        if (!docSnap.exists()) {
+          // ZERO-DATA-LOSS AUTO-MIGRATION:
+          // Room does not exist in Firestore yet. Migrate existing local/legacy data into Firestore!
+          if (isFirstSnapshot) {
+            isFirstSnapshot = false;
+            try {
+              const cur = latestStateRef.current;
+              let basePayload: SyncPayload = {
+                transactions: cur.transactions,
+                categories: cur.categories,
+                wallets: cur.wallets,
+                banks: cur.banks,
+                bills: cur.bills,
+                cycleConfig: cur.cycleConfig,
+                budgetThresholds: cur.budgetThresholds,
+                profile: cur.profile,
+                updatedAt: Date.now(),
+              };
+
+              // Best-effort check legacy /api/sync once so nothing stored in Vercel KV/cache is missed
+              try {
+                const pinQuery = cur.profile?.pinCode ? `?pinHash=${encodeURIComponent(cur.profile.pinCode)}` : '';
+                const legacyRes = await fetch(`/api/sync/pull/${encodeURIComponent(cleanCode)}${pinQuery}`);
+                if (legacyRes.ok) {
+                  const legacyJson = await legacyRes.json();
+                  if (legacyJson.success && legacyJson.exists && legacyJson.data) {
+                    const legacyTime = Number(legacyJson.updatedAt || 0);
+                    if (legacyTime > (lastKnownSyncTimeRef.current || 0) && cur.transactions.length === 0) {
+                      basePayload = legacyJson.data;
+                      applyRemoteSnapshot(legacyJson.data, legacyTime, false);
+                    }
+                  }
+                }
+              } catch {
+                // Legacy endpoint offline/unavailable; continue with local data
+              }
+
+              const now = Date.now();
+              const senderName = (cur.profile?.partner1Name || 'Pengguna').trim().slice(0, 100) || 'Pengguna';
+              const cleanPayload = sanitizeForFirestore({
+                ...basePayload,
+                profile: { ...(basePayload.profile || cur.profile || {}), syncLastUpdated: now },
+                updatedAt: now,
+                sender: senderName,
+              });
+
+              lastKnownSyncTimeRef.current = now;
+              setLastSyncTime(now);
+
+              await setDoc(roomRef, {
+                roomCode: cleanCode,
+                pinHash: String(cur.profile?.pinCode || '').slice(0, 128),
+                updatedAt: now,
+                lastUpdatedBy: senderName,
+                data: cleanPayload,
+              });
+              showToast('☁️ Data & histori transaksi berhasil dimigrasikan ke Firebase Realtime!', 'success', 3500);
+            } catch (migErr) {
+              console.warn('Firestore auto-migration error:', migErr);
+            }
+          }
+          return;
+        }
+
+        const room = docSnap.data() as any;
+        const localPin = profile.pinCode || '';
+        if (room.pinHash && localPin && room.pinHash !== localPin) {
+          if (isFirstSnapshot) {
+            showToast('PIN akses ruangan tidak cocok dengan data di Firebase.', 'error', 4000);
+          }
+          isFirstSnapshot = false;
+          return;
+        }
+
+        const remoteTime = Number(room.updatedAt || 0);
+        const localTime = lastKnownSyncTimeRef.current || 0;
+
+        if (room.data && (isFirstSnapshot || remoteTime > localTime)) {
+          applyRemoteSnapshot(room.data, remoteTime, !isFirstSnapshot);
+        }
+        isFirstSnapshot = false;
+      },
+      (err) => {
+        console.warn('Firestore realtime listener error:', err);
       }
-    };
-
-    // Immediate startup pull from server
-    pullFromServerAuthoritative(true);
-
-    // Periodic polling every 20 seconds (standby auto-update with conditional since check)
-    const interval = setInterval(runPoll, 20000);
-
-    // Also poll immediately when tab gains focus or becomes visible
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        runPoll();
-      }
-    };
-    window.addEventListener('focus', runPoll);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    );
 
     return () => {
-      clearInterval(interval);
-      window.removeEventListener('focus', runPoll);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      unsubscribe();
     };
   }, [profile.syncRoomCode, profile.pinCode]);
 
@@ -1203,11 +1256,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     setChatMessages([]);
   };
 
-  // Cloud Sync (Two-Way Pull, Merge, and Push)
+  // Cloud Sync (Firebase Firestore Two-Way Pull, Merge, and Push)
   const syncWithCloud = async (isManual: boolean = false): Promise<{ success: boolean; message: string }> => {
     const roomCode = (profile.syncRoomCode || '').trim().toUpperCase();
-    if (!roomCode) {
-      const msg = 'Kode Ruangan Sinkronisasi belum diatur di menu Pengaturan -> Cloud Pasangan';
+    if (!roomCode || roomCode.length < 3) {
+      const msg = 'Kode Ruangan Sinkronisasi minimal 3 karakter di menu Pengaturan -> Cloud Pasangan';
       if (isManual) showToast(msg, 'error');
       return { success: false, message: msg };
     }
@@ -1215,92 +1268,93 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     try {
       setIsSyncing(true);
 
-      const pinCode = profile.pinCode || '';
-      const localPayload = {
-        transactions,
-        categories,
-        wallets,
-        banks,
-        bills,
-        cycleConfig,
-        budgetThresholds,
-        profile: { ...profile, syncLastUpdated: Date.now() },
-        updatedAt: Date.now(),
-        sender: profile.partner1Name || 'Pengguna',
+      const cur = latestStateRef.current;
+      const pinCode = String(cur.profile?.pinCode || '').slice(0, 128);
+      const localKnownTime = lastKnownSyncTimeRef.current || 0;
+      const senderName = (cur.profile?.partner1Name || 'Pengguna').trim().slice(0, 100) || 'Pengguna';
+
+      const localPayload: SyncPayload = {
+        transactions: cur.transactions,
+        categories: cur.categories,
+        wallets: cur.wallets,
+        banks: cur.banks,
+        bills: cur.bills,
+        cycleConfig: cur.cycleConfig,
+        budgetThresholds: cur.budgetThresholds,
+        profile: { ...cur.profile, syncLastUpdated: localKnownTime },
+        updatedAt: localKnownTime,
+        sender: senderName,
       };
 
-      let finalPayload = localPayload;
+      let finalPayload: SyncPayload = localPayload;
       let newCount = 0;
 
-      // STEP 1: PULL latest data from cloud
-      try {
-        const pullRes = await fetch(`/api/sync?roomCode=${encodeURIComponent(roomCode)}&pinHash=${encodeURIComponent(pinCode)}`);
-        const contentType = pullRes.headers.get('content-type') || '';
-        if (contentType.includes('application/json')) {
-          const pullData = await pullRes.json();
-          if (pullData.success && pullData.exists && pullData.data) {
-            const mergeResult = mergeHouseholdData(localPayload, pullData.data);
-            finalPayload = mergeResult.merged as any;
-            newCount = mergeResult.newCountFromPartner;
+      const roomRef = doc(db, FIRESTORE_ROOMS_COLLECTION, roomCode);
 
-            // Apply merged updates locally
-            setTransactions(finalPayload.transactions);
-            setCategories(finalPayload.categories);
-            setWallets(finalPayload.wallets);
-            setBanks(finalPayload.banks);
-            setBills(finalPayload.bills);
-            if (finalPayload.cycleConfig) setCycleConfig(finalPayload.cycleConfig);
-            if (finalPayload.budgetThresholds) setBudgetThresholds(finalPayload.budgetThresholds);
-            if (finalPayload.profile) {
-              setProfile((prev) => ({
-                ...prev,
-                ...finalPayload.profile,
-                syncLastUpdated: finalPayload.updatedAt || Date.now(),
-              }));
-            }
+      // STEP 1: PULL latest data from Firestore
+      const snap = await getDoc(roomRef);
+      if (snap.exists()) {
+        const room = snap.data() as any;
+        if (room.pinHash && pinCode && room.pinHash !== pinCode) {
+          throw new Error('PIN akses ruangan tidak cocok dengan data di Firebase.');
+        }
+
+        if (room.data) {
+          const mergeResult = mergeHouseholdData(localPayload, room.data);
+          finalPayload = mergeResult.merged;
+          newCount = mergeResult.newCountFromPartner;
+
+          // Apply merged updates locally
+          setTransactions(finalPayload.transactions);
+          setCategories(finalPayload.categories);
+          setWallets(finalPayload.wallets);
+          setBanks(finalPayload.banks);
+          setBills(finalPayload.bills);
+          if (finalPayload.cycleConfig) setCycleConfig(finalPayload.cycleConfig);
+          if (finalPayload.budgetThresholds) setBudgetThresholds(finalPayload.budgetThresholds);
+          if (finalPayload.profile) {
+            setProfile((prev) => ({
+              ...prev,
+              ...finalPayload.profile,
+              syncLastUpdated: finalPayload.updatedAt || Date.now(),
+            }));
           }
         }
-      } catch (pullErr) {
-        console.warn('Pull cloud data failed or offline, proceeding to push:', pullErr);
       }
 
-      // STEP 2: PUSH the reconciled & merged state back to cloud
-      const pushRes = await fetch('/api/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          roomCode,
-          pinHash: pinCode,
-          payload: finalPayload,
-          sender: profile.partner1Name || 'Pengguna',
-        }),
+      // STEP 2: PUSH the reconciled & merged state to Firestore
+      const syncTime = Date.now();
+      const cleanPayload = sanitizeForFirestore({
+        ...finalPayload,
+        profile: { ...(finalPayload.profile || cur.profile), syncLastUpdated: syncTime },
+        updatedAt: syncTime,
+        sender: senderName,
       });
 
-      const contentType = pushRes.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        throw new Error('Server mengembalikan respon non-JSON. Pastikan Vercel telah diperbarui.');
-      }
-
-      const pushData = await pushRes.json();
-      if (!pushRes.ok || !pushData.success) {
-        throw new Error(pushData.error || 'Gagal menyimpan data ke cloud');
-      }
-
-      const syncTime = pushData.updatedAt || Date.now();
+      lastKnownSyncTimeRef.current = syncTime;
       setLastSyncTime(syncTime);
+
+      await setDoc(roomRef, {
+        roomCode,
+        pinHash: (snap.exists() && snap.data()?.pinHash) ? String(snap.data()?.pinHash) : pinCode,
+        updatedAt: syncTime,
+        lastUpdatedBy: senderName,
+        data: cleanPayload,
+      });
+
       setProfile((prev) => ({ ...prev, syncLastUpdated: syncTime }));
 
       const successMsg = newCount > 0
-        ? `🎉 Sinkronisasi Berhasil! ${newCount} transaksi baru dari pasangan ditambahkan.`
+        ? `🎉 Sinkronisasi Firebase Berhasil! ${newCount} transaksi diselaraskan.`
         : isManual
-        ? '✅ Sinkronisasi Berhasil! Data kedua perangkat sudah pas dan selaras.'
-        : 'Data tersinkronisasi otomatis.';
+        ? '✅ Sinkronisasi Firebase Berhasil! Data kedua perangkat sudah selaras realtime.'
+        : 'Data tersinkronisasi ke Firebase.';
 
       showToast(successMsg, 'success');
       return { success: true, message: successMsg };
     } catch (err: any) {
-      console.error('Sync error:', err);
-      const errMsg = err.message || 'Koneksi ke cloud sinkronisasi gagal.';
+      console.error('Firebase sync error:', err);
+      const errMsg = err.message || 'Koneksi ke Firebase Firestore gagal.';
       if (isManual) showToast(errMsg, 'error');
       return { success: false, message: errMsg };
     } finally {

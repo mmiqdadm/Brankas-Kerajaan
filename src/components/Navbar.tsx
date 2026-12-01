@@ -118,8 +118,9 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
                 <button
                   id="btn-toggle-privacy-nav"
                   onClick={togglePrivacyMode}
+                  aria-label={profile.privacyMode ? "Tampilkan Saldo" : "Sembunyikan Saldo"}
                   title={profile.privacyMode ? "Tampilkan Saldo" : "Sembunyikan Saldo"}
-                  className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+                  className="p-2 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
                 >
                   {profile.privacyMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>

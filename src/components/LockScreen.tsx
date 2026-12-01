@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useFinancial } from '../context/FinancialContext';
 import { Lock, Crown, KeyRound } from 'lucide-react';
 
@@ -7,31 +7,51 @@ export const LockScreen: React.FC = () => {
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
 
-  const handleNumberClick = (num: string) => {
-    if (pin.length < 6) {
-      const nextPin = pin + num;
-      setPin(nextPin);
-      setError('');
-      if (nextPin.length === (profile.pinCode?.length || 4)) {
-        verify(nextPin);
-      }
-    }
-  };
+  const targetLength = profile.pinCode?.length || 4;
 
-  const handleDelete = () => {
-    setPin((prev) => prev.slice(0, -1));
-    setError('');
-  };
-
-  const verify = (inputPin: string) => {
+  const verify = useCallback((inputPin: string) => {
     const ok = unlockApp(inputPin);
     if (!ok) {
       setError('PIN salah, silakan coba lagi');
       setPin('');
     }
-  };
+  }, [unlockApp]);
 
-  const targetLength = profile.pinCode?.length || 4;
+  const handleNumberClick = useCallback((num: string) => {
+    setPin((prev) => {
+      if (prev.length >= 6) return prev;
+      const nextPin = prev + num;
+      setError('');
+      if (nextPin.length === targetLength) {
+        setTimeout(() => verify(nextPin), 0);
+      }
+      return nextPin;
+    });
+  }, [targetLength, verify]);
+
+  const handleDelete = useCallback(() => {
+    setPin((prev) => prev.slice(0, -1));
+    setError('');
+  }, []);
+
+  // Keyboard support for PIN entry (0-9, Backspace, Escape)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key >= '0' && e.key <= '9') {
+        e.preventDefault();
+        handleNumberClick(e.key);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleDelete();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        setPin('');
+        setError('');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleNumberClick, handleDelete]);
 
   return (
     <div id="lock-screen-container" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950 text-white p-4">
@@ -102,8 +122,8 @@ export const LockScreen: React.FC = () => {
           </button>
         </div>
 
-        <p className="text-xs text-slate-500 mt-4 flex items-center justify-center gap-1">
-          <KeyRound className="w-3 h-3" /> Data terlindungi secara lokal & cloud privat
+        <p className="text-xs text-slate-400 mt-4 flex items-center justify-center gap-1">
+          <KeyRound className="w-3 h-3" aria-hidden="true" /> Data terlindungi secara lokal & cloud privat
         </p>
       </div>
     </div>

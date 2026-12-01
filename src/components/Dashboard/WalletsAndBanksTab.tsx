@@ -287,9 +287,18 @@ export const WalletsAndBanksTab: React.FC = () => {
           {banks.map((bank) => (
             <div
               key={bank.id}
+              role="button"
+              tabIndex={0}
               onClick={() => {
                 ensureFreshServerData();
                 setHistoryModalState({ isOpen: true, accountId: bank.id, accountType: 'bank' });
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  ensureFreshServerData();
+                  setHistoryModalState({ isOpen: true, accountId: bank.id, accountType: 'bank' });
+                }
               }}
               className="p-5 rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/70 shadow-sm relative overflow-hidden flex flex-col justify-between group cursor-pointer hover:border-blue-500/70 dark:hover:border-blue-500/70 hover:shadow-md transition-all active:scale-[0.99]"
               title="Klik untuk melihat histori transaksi rekening ini"
@@ -418,9 +427,18 @@ export const WalletsAndBanksTab: React.FC = () => {
             return (
               <div
                 key={w.id}
+                role="button"
+                tabIndex={0}
                 onClick={() => {
                   ensureFreshServerData();
                   setHistoryModalState({ isOpen: true, accountId: w.id, accountType: 'wallet' });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    ensureFreshServerData();
+                    setHistoryModalState({ isOpen: true, accountId: w.id, accountType: 'wallet' });
+                  }
                 }}
                 className="p-5 rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/70 shadow-sm relative overflow-hidden flex flex-col justify-between group cursor-pointer hover:border-emerald-500/70 dark:hover:border-emerald-500/70 hover:shadow-md transition-all active:scale-[0.99]"
                 title="Klik untuk melihat histori transaksi kantong ini"

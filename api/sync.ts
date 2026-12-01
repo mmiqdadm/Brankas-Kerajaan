@@ -1,7 +1,9 @@
+import fs from 'fs';
+import path from 'path';
+
 type VercelRequest = any;
 type VercelResponse = any;
 
-// Global fallback in-memory store for serverless container lifecycle
 interface StoredRoom {
   roomCode: string;
   pinHash?: string;
@@ -10,13 +12,42 @@ interface StoredRoom {
   lastUpdatedBy: string;
 }
 
+// Layer 1: In-memory store (active serverless instance)
 const g = global as any;
 if (!g.__BRANKAS_SYNC_ROOMS__) {
   g.__BRANKAS_SYNC_ROOMS__ = {};
 }
 const globalSyncRooms: Record<string, StoredRoom> = g.__BRANKAS_SYNC_ROOMS__;
 
-// Helper to interact with Upstash Redis / Vercel KV if configured in env
+// Layer 2: File-based local cache in /tmp (survives warm restarts on serverless)
+function getTmpFilePath(cleanCode: string): string {
+  const tmpDir = process.env.TMPDIR || process.env.TEMP || '/tmp';
+  return path.join(tmpDir, `brankas_room_${cleanCode}.json`);
+}
+
+function readTmpRoom(cleanCode: string): StoredRoom | null {
+  try {
+    const file = getTmpFilePath(cleanCode);
+    if (fs.existsSync(file)) {
+      const content = fs.readFileSync(file, 'utf8');
+      return JSON.parse(content);
+    }
+  } catch (err) {
+    // Ignore tmp read errors
+  }
+  return null;
+}
+
+function writeTmpRoom(cleanCode: string, room: StoredRoom): void {
+  try {
+    const file = getTmpFilePath(cleanCode);
+    fs.writeFileSync(file, JSON.stringify(room), 'utf8');
+  } catch (err) {
+    // Ignore tmp write errors
+  }
+}
+
+// Layer 3: Cloud Redis / Vercel KV if configured in env
 async function kvGet(key: string): Promise<any | null> {
   const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
   const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -71,7 +102,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    // 1. PULL / GET ROOM DATA
+    // 1. PULL / GET ROOM DATA (Server as Single Source of Truth)
     if (req.method === 'GET') {
       let roomCodeParam = (req.query.roomCode || req.query.code || '') as string;
       if (!roomCodeParam && req.url) {
@@ -80,15 +111,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       const cleanCode = String(roomCodeParam).trim().toUpperCase();
       const pinHash = String(req.query.pinHash || '');
+      const since = Number(req.query.since || 0);
 
       if (!cleanCode) {
         return res.status(400).json({ success: false, error: 'Parameter roomCode diperlukan' });
       }
 
-      // Try KV first, fallback to memory
-      let room = await kvGet(`room_${cleanCode}`);
+      // Check Layer 3 (Redis/KV) -> Layer 1 (Memory) -> Layer 2 (Disk /tmp)
+      let room: StoredRoom | null = await kvGet(`room_${cleanCode}`);
       if (!room) {
-        room = globalSyncRooms[cleanCode];
+        room = globalSyncRooms[cleanCode] || null;
+      }
+      if (!room) {
+        room = readTmpRoom(cleanCode);
+        if (room) {
+          globalSyncRooms[cleanCode] = room; // re-hydrate memory
+        }
       }
 
       if (!room) {
@@ -104,16 +142,28 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(403).json({ success: false, error: 'PIN akses ruangan tidak cocok.' });
       }
 
+      // Conditional sync: if client already has the latest version, return tiny response without payload
+      if (since > 0 && Number(room.updatedAt || 0) <= since) {
+        return res.status(200).json({
+          success: true,
+          exists: true,
+          unchanged: true,
+          updatedAt: room.updatedAt,
+          lastUpdatedBy: room.lastUpdatedBy,
+        });
+      }
+
       return res.status(200).json({
         success: true,
         exists: true,
+        unchanged: false,
         data: room.data,
         updatedAt: room.updatedAt,
         lastUpdatedBy: room.lastUpdatedBy,
       });
     }
 
-    // 2. PUSH / SAVE ROOM DATA
+    // 2. PUSH / SAVE ROOM DATA (Authoritative Mutation Push)
     if (req.method === 'POST') {
       const body = req.body || {};
       const roomCode = String(body.roomCode || body.code || '').trim().toUpperCase();
@@ -126,28 +176,32 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       // Check existing PIN protection
-      let existing = await kvGet(`room_${roomCode}`);
+      let existing: StoredRoom | null = await kvGet(`room_${roomCode}`);
       if (!existing) {
-        existing = globalSyncRooms[roomCode];
+        existing = globalSyncRooms[roomCode] || readTmpRoom(roomCode);
       }
 
       if (existing && existing.pinHash && pinHash && existing.pinHash !== pinHash) {
         return res.status(403).json({ success: false, error: 'PIN sinkronisasi tidak cocok untuk ruangan ini' });
       }
 
+      const now = Date.now();
       const roomData: StoredRoom = {
         roomCode,
         pinHash: pinHash || existing?.pinHash,
         data: payload,
-        updatedAt: Date.now(),
+        updatedAt: now,
         lastUpdatedBy: sender || 'Pasangan',
       };
 
-      // Save to KV if available
+      // 1. Save to KV if available
       await kvSet(`room_${roomCode}`, roomData);
 
-      // Save to memory cache
+      // 2. Save to memory cache
       globalSyncRooms[roomCode] = roomData;
+
+      // 3. Save to disk cache (/tmp)
+      writeTmpRoom(roomCode, roomData);
 
       return res.status(200).json({
         success: true,

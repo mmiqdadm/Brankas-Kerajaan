@@ -1,20 +1,21 @@
-import React, { useState } from 'react';
+import React, { useState, lazy, Suspense } from 'react';
 import { FinancialProvider, useFinancial } from './context/FinancialContext';
 import { Navbar } from './components/Navbar';
 import { LockScreen } from './components/LockScreen';
 import { OverviewTab } from './components/Dashboard/OverviewTab';
-import { AnalyticsTab } from './components/Dashboard/AnalyticsTab';
-import { WalletsAndBanksTab } from './components/Dashboard/WalletsAndBanksTab';
-import { RecurringBillsTab } from './components/Dashboard/RecurringBillsTab';
-import { TransactionsTab } from './components/Dashboard/TransactionsTab';
 
-// Modals & Drawers
-import { AddTransactionModal } from './components/Modals/AddTransactionModal';
-import { TransferModal } from './components/Modals/TransferModal';
-import { ReceiptScannerModal } from './components/Modals/ReceiptScannerModal';
-import { AIAssistantModal } from './components/Modals/AIAssistantModal';
-import { AIChatDrawer } from './components/Modals/AIChatDrawer';
-import { SettingsAndSyncModal } from './components/Modals/SettingsAndSyncModal';
+// Lazy-loaded Tabs & Modals to minimize initial bundle transfer
+const AnalyticsTab = lazy(() => import('./components/Dashboard/AnalyticsTab').then((m) => ({ default: m.AnalyticsTab })));
+const WalletsAndBanksTab = lazy(() => import('./components/Dashboard/WalletsAndBanksTab').then((m) => ({ default: m.WalletsAndBanksTab })));
+const RecurringBillsTab = lazy(() => import('./components/Dashboard/RecurringBillsTab').then((m) => ({ default: m.RecurringBillsTab })));
+const TransactionsTab = lazy(() => import('./components/Dashboard/TransactionsTab').then((m) => ({ default: m.TransactionsTab })));
+
+const AddTransactionModal = lazy(() => import('./components/Modals/AddTransactionModal').then((m) => ({ default: m.AddTransactionModal })));
+const TransferModal = lazy(() => import('./components/Modals/TransferModal').then((m) => ({ default: m.TransferModal })));
+const ReceiptScannerModal = lazy(() => import('./components/Modals/ReceiptScannerModal').then((m) => ({ default: m.ReceiptScannerModal })));
+const AIAssistantModal = lazy(() => import('./components/Modals/AIAssistantModal').then((m) => ({ default: m.AIAssistantModal })));
+const AIChatDrawer = lazy(() => import('./components/Modals/AIChatDrawer').then((m) => ({ default: m.AIChatDrawer })));
+const SettingsAndSyncModal = lazy(() => import('./components/Modals/SettingsAndSyncModal').then((m) => ({ default: m.SettingsAndSyncModal })));
 
 // Feedback & Confirmation Components
 import { ToastContainer } from './components/Common/ToastContainer';
@@ -67,11 +68,19 @@ const MainLayout: React.FC = () => {
 
       {/* Main Content Body */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-6 pb-24 md:pb-8">
-        {activeTab === 'overview' && <OverviewTab setActiveTab={setActiveTab} />}
-        {activeTab === 'analytics' && <AnalyticsTab />}
-        {activeTab === 'wallets' && <WalletsAndBanksTab />}
-        {activeTab === 'bills' && <RecurringBillsTab />}
-        {activeTab === 'transactions' && <TransactionsTab />}
+        <Suspense
+          fallback={
+            <div className="flex items-center justify-center py-16 text-xs text-slate-400">
+              Memuat tampilan...
+            </div>
+          }
+        >
+          {activeTab === 'overview' && <OverviewTab setActiveTab={setActiveTab} />}
+          {activeTab === 'analytics' && <AnalyticsTab />}
+          {activeTab === 'wallets' && <WalletsAndBanksTab />}
+          {activeTab === 'bills' && <RecurringBillsTab />}
+          {activeTab === 'transactions' && <TransactionsTab />}
+        </Suspense>
       </main>
 
       {/* Footer */}
@@ -170,12 +179,14 @@ const MainLayout: React.FC = () => {
       </div>
 
       {/* Global Modals & Drawers */}
-      <AddTransactionModal />
-      <TransferModal />
-      <ReceiptScannerModal />
-      <AIAssistantModal />
-      <AIChatDrawer />
-      <SettingsAndSyncModal />
+      <Suspense fallback={null}>
+        <AddTransactionModal />
+        <TransferModal />
+        <ReceiptScannerModal />
+        <AIAssistantModal />
+        <AIChatDrawer />
+        <SettingsAndSyncModal />
+      </Suspense>
 
       {/* Global Toast Feedback & Confirmation Modal */}
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

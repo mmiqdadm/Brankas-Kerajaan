@@ -375,6 +375,7 @@ const handleSyncPull = (req: any, res: any) => {
   const roomCodeParam = req.params.roomCode || req.query.roomCode || req.query.code;
   const roomCode = String(roomCodeParam || "").trim().toUpperCase();
   const pinHash = req.query.pinHash as string;
+  const since = Number(req.query.since || 0);
 
   if (!roomCode) {
     return res.status(400).json({ success: false, error: "roomCode parameter is required" });
@@ -389,9 +390,20 @@ const handleSyncPull = (req: any, res: any) => {
     return res.status(403).json({ success: false, error: "PIN akses ruangan salah" });
   }
 
+  if (since > 0 && Number(room.updatedAt || 0) <= since) {
+    return res.json({
+      success: true,
+      exists: true,
+      unchanged: true,
+      updatedAt: room.updatedAt,
+      lastUpdatedBy: room.lastUpdatedBy,
+    });
+  }
+
   return res.json({
     success: true,
     exists: true,
+    unchanged: false,
     data: room.data,
     updatedAt: room.updatedAt,
     lastUpdatedBy: room.lastUpdatedBy,

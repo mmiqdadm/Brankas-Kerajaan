@@ -449,15 +449,16 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     if (!isStartup && typeof document !== 'undefined' && document.hidden) return false;
 
     try {
-      const pinQuery = profile.pinCode ? `?pinHash=${encodeURIComponent(profile.pinCode)}` : '';
-      const res = await fetch(`/api/sync/pull/${encodeURIComponent(roomCode)}${pinQuery}`);
+      const sinceParam = !isStartup && lastKnownSyncTimeRef.current ? `&since=${lastKnownSyncTimeRef.current}` : '';
+      const pinParam = profile.pinCode ? `&pinHash=${encodeURIComponent(profile.pinCode)}` : '';
+      const res = await fetch(`/api/sync/pull/${encodeURIComponent(roomCode)}?v=1${pinParam}${sinceParam}`);
       if (!res.ok) return false;
 
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) return false;
 
       const result = await res.json();
-      if (!result.success || !result.exists || !result.data) {
+      if (!result.success || !result.exists || result.unchanged || !result.data) {
         return false;
       }
 
@@ -549,8 +550,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     // Immediate startup pull from server
     pullFromServerAuthoritative(true);
 
-    // Periodic polling every 5 seconds (standby auto-update)
-    const interval = setInterval(runPoll, 5000);
+    // Periodic polling every 20 seconds (standby auto-update with conditional since check)
+    const interval = setInterval(runPoll, 20000);
 
     // Also poll immediately when tab gains focus or becomes visible
     const handleVisibilityChange = () => {

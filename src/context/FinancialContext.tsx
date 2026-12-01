@@ -149,6 +149,8 @@ interface FinancialContextType {
   ensureFreshServerData: () => Promise<void>;
   isSyncing: boolean;
   lastSyncTime: number | null;
+  preSyncBackupTime: number | null;
+  restorePreSyncBackup: () => void;
   resetAllData: () => void;
   clearAllTransactionsAndBalances: () => void;
 }
@@ -156,6 +158,7 @@ interface FinancialContextType {
 const FinancialContext = createContext<FinancialContextType | undefined>(undefined);
 
 const LOCAL_STORAGE_KEY = 'mkr_household_finance_live_v1';
+const BACKUP_BEFORE_SYNC_KEY = 'mkr_household_finance_pre_sync_backup_v1';
 const THEME_STORAGE_KEY = 'mkr_theme_mode';
 
 const initialFilterOptions: FilterOptions = {
@@ -315,6 +318,18 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   // Sync state
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState<number | null>(profile.syncLastUpdated || null);
+  const [preSyncBackupTime, setPreSyncBackupTime] = useState<number | null>(() => {
+    try {
+      const saved = localStorage.getItem(BACKUP_BEFORE_SYNC_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return Number(parsed?.backedUpAt || 0) || null;
+      }
+    } catch {
+      // Ignore parse error
+    }
+    return null;
+  });
   const lastKnownSyncTimeRef = useRef<number>(profile.syncLastUpdated || 0);
   const pushDebounceTimerRef = useRef<any>(null);
 
@@ -383,10 +398,89 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   const sanitizeForFirestore = <T,>(obj: T): T => JSON.parse(JSON.stringify(obj));
 
   /**
+   * Helper: Check if a financial state contains real user data (not empty/zeroed)
+   */
+  const hasMeaningfulData = (state: {
+    transactions: Transaction[];
+    wallets: Wallet[];
+    banks: BankAccount[];
+  }): boolean => {
+    if ((state.transactions || []).length > 0) return true;
+    if ((state.wallets || []).some((w) => Number(w.balance) !== 0)) return true;
+    if ((state.banks || []).some((b) => Number(b.balance) !== 0)) return true;
+    return false;
+  };
+
+  /**
+   * Save automatic local backup before overwriting state from remote sync
+   */
+  const savePreSyncBackup = (curState: typeof latestStateRef.current) => {
+    if (!hasMeaningfulData(curState)) return;
+    try {
+      const backedUpAt = Date.now();
+      const snapshot = sanitizeForFirestore({
+        transactions: curState.transactions,
+        categories: curState.categories,
+        wallets: curState.wallets,
+        banks: curState.banks,
+        bills: curState.bills,
+        cycleConfig: curState.cycleConfig,
+        budgetThresholds: curState.budgetThresholds,
+        profile: curState.profile,
+        backedUpAt,
+      });
+      localStorage.setItem(BACKUP_BEFORE_SYNC_KEY, JSON.stringify(snapshot));
+      setPreSyncBackupTime(backedUpAt);
+    } catch (err) {
+      console.warn('Failed to save pre-sync backup:', err);
+    }
+  };
+
+  /**
+   * Restore automatic pre-sync backup and push back to Firestore
+   */
+  const restorePreSyncBackup = () => {
+    try {
+      const raw = localStorage.getItem(BACKUP_BEFORE_SYNC_KEY);
+      if (!raw) {
+        showToast('Tidak ada backup otomatis sebelum sinkronisasi.', 'error');
+        return;
+      }
+      const b = JSON.parse(raw);
+      if (Array.isArray(b.transactions)) setTransactions(b.transactions);
+      if (Array.isArray(b.categories)) setCategories(b.categories);
+      if (Array.isArray(b.wallets)) setWallets(b.wallets);
+      if (Array.isArray(b.banks)) setBanks(b.banks);
+      if (Array.isArray(b.bills)) setBills(b.bills);
+      if (b.cycleConfig) setCycleConfig(b.cycleConfig);
+      if (b.budgetThresholds) setBudgetThresholds(b.budgetThresholds);
+
+      markUserActionAndPush({
+        transactions: b.transactions || [],
+        categories: b.categories || categories,
+        wallets: b.wallets || wallets,
+        banks: b.banks || banks,
+        bills: b.bills || bills,
+        cycleConfig: b.cycleConfig || cycleConfig,
+        budgetThresholds: b.budgetThresholds || budgetThresholds,
+      });
+
+      showToast('✅ Data berhasil dipulihkan dari backup otomatis & diselaraskan ke Firebase!', 'success', 4000);
+    } catch (err) {
+      console.error('Failed to restore pre-sync backup:', err);
+      showToast('Gagal memulihkan backup otomatis.', 'error');
+    }
+  };
+
+  /**
    * Apply remote snapshot payload to React state & localStorage
    */
   const applyRemoteSnapshot = (remoteData: SyncPayload, remoteTime: number, showNotification: boolean) => {
     const cur = latestStateRef.current;
+
+    // Safeguard 2: Always save a local backup before overwriting non-empty local data
+    savePreSyncBackup(cur);
+
     const localTime = lastKnownSyncTimeRef.current || 0;
     const localPayload: SyncPayload = {
       transactions: cur.transactions,
@@ -569,6 +663,12 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
 
               const now = Date.now();
               const senderName = (cur.profile?.partner1Name || 'Pengguna').trim().slice(0, 100) || 'Pengguna';
+
+              // Safeguard 1: NEVER auto-migrate empty/zero data to initialize a Firestore room!
+              if (!hasMeaningfulData(basePayload)) {
+                return;
+              }
+
               const cleanPayload = sanitizeForFirestore({
                 ...basePayload,
                 profile: { ...(basePayload.profile || cur.profile || {}), syncLastUpdated: now },
@@ -1300,6 +1400,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         }
 
         if (room.data) {
+          savePreSyncBackup(cur);
           const mergeResult = mergeHouseholdData(localPayload, room.data);
           finalPayload = mergeResult.merged;
           newCount = mergeResult.newCountFromPartner;
@@ -1521,6 +1622,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     ensureFreshServerData,
     isSyncing,
     lastSyncTime,
+    preSyncBackupTime,
+    restorePreSyncBackup,
     resetAllData,
     clearAllTransactionsAndBalances,
   };

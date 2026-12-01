@@ -43,6 +43,8 @@ export const SettingsAndSyncModal: React.FC = () => {
     syncWithCloud,
     isSyncing,
     lastSyncTime,
+    preSyncBackupTime,
+    restorePreSyncBackup,
     transactions,
     wallets,
     banks,
@@ -740,6 +742,43 @@ export const SettingsAndSyncModal: React.FC = () => {
                   />
                 </label>
               </div>
+            </div>
+
+            {/* Auto-Backup Before Sync Restore Section */}
+            <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/50 space-y-2.5">
+              <div>
+                <h4 className="text-sm font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                  <RefreshCw className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                  Backup Otomatis Sebelum Sinkronisasi
+                </h4>
+                <p className="text-xs text-amber-700 dark:text-amber-300 mt-0.5">
+                  {preSyncBackupTime
+                    ? `Tersedia cadangan otomatis terakhir pada ${new Date(preSyncBackupTime).toLocaleString('id-ID')}.`
+                    : 'Setiap kali data lokal hendak diperbarui dari server, aplikasi akan otomatis mencadangkan versi sebelumnya di perangkat ini.'}
+                </p>
+              </div>
+
+              {preSyncBackupTime && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    requestConfirm({
+                      title: 'Pulihkan Data Backup Sebelum Sinkronisasi?',
+                      message:
+                        'Data lokal dan Firebase akan dikembalikan ke kondisi sebelum sinkronisasi terakhir.',
+                      confirmLabel: 'Ya, Pulihkan Data',
+                      isDestructive: false,
+                      onConfirm: () => {
+                        restorePreSyncBackup();
+                      },
+                    });
+                  }}
+                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 active:scale-95 text-white text-xs font-bold shadow-sm transition-all flex items-center gap-1.5"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Restore Backup Sebelum Sync</span>
+                </button>
+              )}
             </div>
 
             {/* Real Life Start / Wipe Data Section */}
